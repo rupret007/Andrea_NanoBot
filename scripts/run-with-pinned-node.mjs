@@ -115,16 +115,26 @@ async function downloadFile(url, destinationPath) {
 }
 
 function extractWindowsArchive(archivePath, destinationPath) {
-  fs.rmSync(destinationPath, { recursive: true, force: true });
-  fs.mkdirSync(destinationPath, { recursive: true });
+  // Windows PowerShell 5.1 can load an Archive module that calls a
+  // three-argument overload missing from .NET Framework. The fresh
+  // extraction directory needs no overwrite behavior.
+  fs.mkdirSync(destinationPath);
   const script = [
     '$ErrorActionPreference = "Stop"',
-    `Expand-Archive -LiteralPath '${archivePath.replace(/'/g, "''")}' -DestinationPath '${destinationPath.replace(/'/g, "''")}' -Force`,
+    'Add-Type -AssemblyName System.IO.Compression.FileSystem',
+    '[System.IO.Compression.ZipFile]::ExtractToDirectory($env:FO_NODE_ARCHIVE, $env:FO_NODE_DESTINATION)',
   ].join('; ');
   const result = spawnSync(
     'powershell.exe',
-    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    { encoding: 'utf-8' },
+    ['-NoProfile', '-NonInteractive', '-Command', script],
+    {
+      encoding: 'utf-8',
+      env: {
+        ...process.env,
+        FO_NODE_ARCHIVE: archivePath,
+        FO_NODE_DESTINATION: destinationPath,
+      },
+    },
   );
   if (result.error || result.status !== 0) {
     throw new Error(
