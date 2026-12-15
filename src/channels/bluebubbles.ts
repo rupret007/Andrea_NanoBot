@@ -1563,6 +1563,7 @@ function blueBubblesContactAddresses(
 async function queryBlueBubblesContacts(
   config: Pick<BlueBubblesConfig, 'baseUrl' | 'password'>,
   addresses: string[],
+  privateRead = false,
 ): Promise<Record<string, unknown>[]> {
   const baseUrl = config.baseUrl;
   const password = config.password;
@@ -1574,12 +1575,23 @@ async function queryBlueBubblesContacts(
     url.searchParams.set(key, value);
   }
   let response: Response;
+  let privateBody: string | undefined;
   try {
-    response = await fetchBlueBubblesWithTimeout(url, {
+    const init: RequestInit = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ addresses }),
-    });
+    };
+    if (privateRead) {
+      ({ response, responseText: privateBody } =
+        await fetchBlueBubblesTextResponseWithTimeout(
+          url,
+          { ...init, redirect: 'error' },
+          6000,
+        ));
+    } else {
+      response = await fetchBlueBubblesWithTimeout(url, init);
+    }
   } catch (error) {
     // Do not propagate a fetch error that might include the authenticated URL.
     const failureKind =
@@ -1594,7 +1606,7 @@ async function queryBlueBubblesContacts(
       `BlueBubbles contact lookup failed with status ${response.status}.`,
     );
   }
-  const responseText = await response.text();
+  const responseText = privateBody ?? (await response.text());
   if (Buffer.byteLength(responseText, 'utf8') > 2 * 1024 * 1024) {
     throw new Error('BlueBubbles contact lookup response was too large.');
   }
@@ -1605,6 +1617,8 @@ async function queryBlueBubblesContacts(
       'BlueBubbles contact lookup returned an invalid response shape.',
     );
   }
+  if (privateRead && payload.data.length > 2000)
+    throw new Error('Incomplete Contacts response.');
   return payload.data.slice(0, 2_000).map((item) => asRecord(item));
 }
 
@@ -2761,6 +2775,7 @@ async function fetchNormalizedBlueBubblesHistoryRows(
   chatGuid: string,
   limit = 12,
   timeoutMs = BLUEBUBBLES_STARTUP_FETCH_TIMEOUT_MS,
+  privateRead = false,
 ): Promise<NormalizedBlueBubblesHistoryRow[]> {
   if (!chatGuid || !config.baseUrl || !config.password) {
     return [];
@@ -2777,15 +2792,48 @@ async function fetchNormalizedBlueBubblesHistoryRows(
   url.searchParams.set('offset', '0');
   url.searchParams.set('sort', 'DESC');
 
-  const response = await fetchBlueBubblesWithTimeout(url, undefined, timeoutMs);
-  const responseText = await response.text();
+  let response: Response;
+  let responseText: string;
+  if (privateRead) {
+    ({ response, responseText } = await fetchBlueBubblesTextResponseWithTimeout(
+      url,
+      { redirect: 'error' },
+      timeoutMs,
+    ));
+    if (Buffer.byteLength(responseText, 'utf8') > 2 * 1024 * 1024)
+      throw new Error('History response too large.');
+  } else {
+    response = await fetchBlueBubblesWithTimeout(url, undefined, timeoutMs);
+    responseText = await response.text();
+  }
   if (!response.ok) {
     throw new Error(extractBlueBubblesErrorText(response.status, responseText));
   }
 
-  const rows = normalizeBlueBubblesHistoryRows(
-    parseBlueBubblesJson(responseText),
-  )
+  const payload = parseBlueBubblesJson(responseText);
+  const history = normalizeBlueBubblesHistoryRows(payload);
+  if (privateRead) {
+    const root = asRecord(payload);
+    if (!Array.isArray(root.data) && !Array.isArray(root.messages))
+      throw new Error('Invalid history response.');
+    for (const record of history) {
+      const item = asRecord(record);
+      const ids = [
+        item.chatGuid,
+        asRecord(item.chat).guid,
+        asRecord(item.chat).chatGuid,
+        ...(Array.isArray(item.chats)
+          ? item.chats.flatMap((c) => [asRecord(c).guid, asRecord(c).chatGuid])
+          : []),
+      ];
+      if (
+        ids.some((id) => id != null && id !== chatGuid) ||
+        typeof item.isFromMe !== 'boolean'
+      )
+        throw new Error('Invalid history row.');
+    }
+  }
+  const rows = history
     .map((row) =>
       normalizeBlueBubblesIncomingMessage(
         normalizeBlueBubblesHistoryPayload(chatGuid, row),
@@ -2801,11 +2849,13 @@ async function fetchNormalizedBlueBubblesHistoryRows(
         contact: BlueBubblesContactRef;
       } => row !== null,
     );
-  for (const row of rows) {
-    row.message.attachments = await hydrateBlueBubblesAttachmentCache(
-      config,
-      row.message.attachments || [],
-    );
+  if (!privateRead) {
+    for (const row of rows) {
+      row.message.attachments = await hydrateBlueBubblesAttachmentCache(
+        config,
+        row.message.attachments || [],
+      );
+    }
   }
   return rows.sort((left, right) =>
     left.message.timestamp.localeCompare(right.message.timestamp),
@@ -5946,3 +5996,153 @@ registerChannel('bluebubbles', (opts: ChannelOpts) => {
   }
   return new BlueBubblesChannel(config, opts);
 });
+
+type AndreaReaderConfig = Pick<
+  BlueBubblesConfig,
+  'enabled' | 'baseUrl' | 'password' | 'chatScope' | 'allowedChatGuids'
+>;
+
+export interface AndreaChatMatch {
+  chatJid: string;
+  name: string;
+  isGroup: boolean;
+}
+
+function approvedAndreaChats(config: AndreaReaderConfig): string[] {
+  if (
+    !config.enabled ||
+    config.chatScope !== 'allowlist' ||
+    !config.password ||
+    !config.baseUrl ||
+    !/^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?\/?$/.test(
+      config.baseUrl,
+    )
+  ) {
+    throw new Error('Private iMessage reader unavailable.');
+  }
+  return [...new Set(config.allowedChatGuids)].filter(
+    (guid) =>
+      /^iMessage;[+-];[^;\s/\\]+$/.test(guid) &&
+      isBlueBubblesChatEligible(config, guid),
+  );
+}
+
+async function andreaContacts(config: AndreaReaderConfig, addresses: string[]) {
+  const result = new Map<string, Set<string>>();
+  if (!addresses.length) return result;
+  const contacts = await queryBlueBubblesContacts(config, addresses, true);
+  for (const contact of contacts) {
+    const name = blueBubblesContactDisplayName(contact);
+    if (!name) continue;
+    for (const address of blueBubblesContactAddresses(contact)) {
+      for (const key of blueBubblesContactAddressKeys(address)) {
+        const names = result.get(key) ?? new Set<string>();
+        names.add(name);
+        result.set(key, names);
+      }
+    }
+  }
+  return result;
+}
+
+function namesForAddress(directory: Map<string, Set<string>>, address: string) {
+  return [
+    ...new Set(
+      blueBubblesContactAddressKeys(address).flatMap((key) => [
+        ...(directory.get(key) ?? []),
+      ]),
+    ),
+  ];
+}
+
+// Keep the ordinary companion's fuzzy matching and first-contact behavior out
+// of owner-approved thread reads. Only resolve existing, approved iMessages.
+export async function findAndreaChat(
+  config: AndreaReaderConfig,
+  query: string,
+): Promise<AndreaChatMatch[]> {
+  const allowed = approvedAndreaChats(config);
+  const wanted = normalizeBlueBubblesContactName(query);
+  if (!wanted || wanted.length > 256) return [];
+  const results: AndreaChatMatch[] = [];
+  const direct = allowed.filter((guid) => guid.startsWith('iMessage;-;'));
+  const directory = await andreaContacts(
+    config,
+    direct.map((guid) => guid.slice('iMessage;-;'.length)),
+  );
+  for (const guid of direct) {
+    const address = guid.slice('iMessage;-;'.length);
+    const name = namesForAddress(directory, address).find(
+      (label) => normalizeBlueBubblesContactName(label) === wanted,
+    );
+    if (name) results.push({ chatJid: 'bb:' + guid, name, isGroup: false });
+  }
+  for (const chat of getAllChats()) {
+    const guid = extractBlueBubblesChatGuid(chat.jid);
+    if (
+      guid?.startsWith('iMessage;+;') &&
+      allowed.includes(guid) &&
+      chat.jid === 'bb:' + guid &&
+      normalizeBlueBubblesContactName(chat.name) === wanted
+    ) {
+      results.push({ chatJid: chat.jid, name: chat.name, isGroup: true });
+    }
+  }
+  return results;
+}
+
+export async function readAndreaChat(
+  config: AndreaReaderConfig,
+  chatJid: string,
+) {
+  const guid = extractBlueBubblesChatGuid(chatJid);
+  if (
+    !guid ||
+    chatJid !== 'bb:' + guid ||
+    !approvedAndreaChats(config).includes(guid)
+  ) {
+    throw new Error('Thread outside the approved iMessage scope.');
+  }
+  // Use normalized provider rows directly. Never hydrate attachments, sync
+  // the inbox, or return contact cards, handles, or provider diagnostics.
+  try {
+    const rows = await fetchNormalizedBlueBubblesHistoryRows(
+      config,
+      guid,
+      30,
+      6000,
+      true,
+    );
+    const recent = rows.slice(-30);
+    const addresses = [
+      ...new Set(
+        recent
+          .filter((row) => !row.message.is_from_me)
+          .map((row) => row.contact.address)
+          .filter((a): a is string => !!a),
+      ),
+    ];
+    const directory = await andreaContacts(config, addresses);
+    return recent.map(({ message, contact }) => {
+      const names = namesForAddress(directory, contact.address ?? '');
+      return {
+        id: message.id,
+        timestamp: message.timestamp,
+        author: message.is_from_me
+          ? 'Me'
+          : names.length === 1
+            ? names[0]
+            : 'Unknown sender',
+        fromMe: Boolean(message.is_from_me),
+        text: message.content,
+      };
+    });
+  } catch (error) {
+    const reason =
+      error instanceof Error && error.name === 'AbortError'
+        ? 'timed out'
+        : 'unavailable';
+    // eslint-disable-next-line preserve-caught-error -- authenticated provider URLs and message content must stay local
+    throw new Error(`Private iMessage history ${reason}.`);
+  }
+}
