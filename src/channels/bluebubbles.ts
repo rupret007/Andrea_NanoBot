@@ -2836,11 +2836,28 @@ async function fetchNormalizedBlueBubblesHistoryRows(
     }
   }
   const rows = history
-    .map((row) =>
-      normalizeBlueBubblesIncomingMessage(
+    .map((row) => {
+      const normalized = normalizeBlueBubblesIncomingMessage(
         normalizeBlueBubblesHistoryPayload(chatGuid, row),
-      ),
-    )
+      );
+      if (privateRead && normalized) {
+        // Companion history trims text and may synthesize a fallback ID.
+        // Neither transformation can serve as an exact private send receipt.
+        const raw = asRecord(row);
+        if (typeof raw.text === 'string') normalized.message.content = raw.text;
+        if (
+          typeof raw.text !== 'string' ||
+          typeof raw.guid !== 'string' ||
+          !raw.guid.trim() ||
+          normalized.message.id !== 'bb:' + raw.guid ||
+          normalized.message.attachments?.length ||
+          raw.associatedMessageGuid
+        ) {
+          normalized.message.id = '';
+        }
+      }
+      return normalized;
+    })
     .filter(
       (
         row,

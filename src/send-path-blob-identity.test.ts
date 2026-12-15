@@ -27,7 +27,7 @@ const PINNED_SEND_PATH_BLOBS = {
   'src/bluebubbles-outbound-turn.ts':
     '66fb26455bdd1ca952db59b5ca18119ecb53c04dd2588714998bbf0763dd0906',
   'src/channels/bluebubbles.ts':
-    '9e0ad66e420a5f418c5a3831482ac6040e49778a7fa59aeb4ebdf1a0c1569b82',
+    'b0a2c96d33c896427dbbcc243fd5b07a0a1444c5a25ed473dc3d9296cfcd6a34',
   'src/channels/telegram.ts':
     '5022a42d1d669d48884bc37b78a040fc92de1bf99d9b0f3ef85a42d67203cbd9',
 } as const;
