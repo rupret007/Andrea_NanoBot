@@ -1,3 +1,4 @@
+import { bindAndreaAction, type AndreaApproval } from './andrea-approval.js';
 import { createHash, randomUUID } from 'crypto';
 
 import {
@@ -201,6 +202,7 @@ export interface ApplyMessageActionOperationResult {
 }
 
 export interface MessageActionExecutionDeps {
+  readonly andreaApproval?: AndreaApproval;
   /** Host-minted after the dedicated Web Bob challenge is durably consumed. */
   readonly webBobApproval?: WebBobDispatchApproval;
   groupFolder: string;
@@ -3619,7 +3621,23 @@ async function executeSendOperationUnlocked(params: {
   blueBubblesAuthorizationAt?: string;
 }): Promise<SendExecutionResult> {
   const target = parseTarget(params.action);
-  if (isGroupExternalMessageTarget(target)) {
+  const grant = params.deps.andreaApproval;
+  const privateAction = params.action.sourceKey.startsWith('andrea:inbound:');
+  if (
+    (grant || privateAction || isGroupExternalMessageTarget(target)) &&
+    !(
+      grant &&
+      privateAction &&
+      params.hasExplicitUserApproval &&
+      params.deps.channel === 'telegram' &&
+      bindAndreaAction(
+        grant,
+        params.action,
+        params.deps.chatJid,
+        target.chatJid,
+      )
+    )
+  ) {
     return {
       action: params.action,
       replyText: GROUP_DRAFT_ONLY_REPLY,

@@ -1,3 +1,4 @@
+import { takeAndreaDispatch, type AndreaApproval } from '../andrea-approval.js';
 import { randomUUID } from 'crypto';
 
 import { secureEqual } from '../secure-equal.js';
@@ -2561,6 +2562,7 @@ class BlueBubblesMessagesProvider implements AppleMessagesProvider {
           url,
           {
             method: 'POST',
+            redirect: 'error',
             headers: {
               'Content-Type': 'application/json',
             },
@@ -4888,6 +4890,7 @@ export class BlueBubblesChannel implements Channel {
     authorizationFence: MessagingOutboundAuthorizationFence,
     replyToGuid?: string,
     idempotencyKey?: string,
+    andreaDeadline?: number,
   ): Promise<SendMessageResult> {
     const activeBaseUrl = await this.ensureActiveBaseUrl({
       recheck: true,
@@ -4897,6 +4900,16 @@ export class BlueBubblesChannel implements Channel {
       throw new ChannelDeliveryRejectedBeforeDispatchError(
         this.transportProbeDetail ||
           'BlueBubbles transport is missing a reachable endpoint, password, or chat target.',
+      );
+    }
+    if (
+      andreaDeadline !== undefined &&
+      (Date.now() >= andreaDeadline ||
+        !approvedAndreaChats(this.config).includes(chatGuid) ||
+        new URL(activeBaseUrl).origin !== new URL(this.config.baseUrl!).origin)
+    ) {
+      throw new ChannelDeliveryRejectedBeforeDispatchError(
+        'Approval expired or scope changed.',
       );
     }
     const request = {
@@ -5025,6 +5038,7 @@ export class BlueBubblesChannel implements Channel {
     text: string,
     authorizationFence: MessagingOutboundAuthorizationFence,
     options?: SendMessageOptions,
+    andreaDeadline?: number,
   ): Promise<SendMessageResult> {
     const chatGuid = extractBlueBubblesChatGuid(jid);
     if (!chatGuid) {
@@ -5051,6 +5065,7 @@ export class BlueBubblesChannel implements Channel {
           authorizationFence,
           replyToGuid,
           options.idempotencyKey,
+          andreaDeadline,
         );
         this.successfulOutboundTargetByJid.set(jid, {
           kind: 'chat_guid',
@@ -5059,6 +5074,7 @@ export class BlueBubblesChannel implements Channel {
         this.lastSendErrorDetail = null;
         return result;
       } catch (error) {
+        if (andreaDeadline !== undefined) throw blueBubblesDeliveryUnverified();
         this.lastSendErrorDetail =
           error instanceof Error
             ? error.message
@@ -5234,6 +5250,7 @@ export class BlueBubblesChannel implements Channel {
     jid: string,
     text: string,
     options?: SendMessageOptions,
+    andreaApproval?: AndreaApproval,
   ): Promise<SendMessageResult> {
     this.assertOutboundMessagingNotPaused();
     if (!this.connected) {
@@ -5298,7 +5315,14 @@ export class BlueBubblesChannel implements Channel {
       options?.suppressSenderLabel === true &&
       (Boolean(firstContactAddress) ||
         !this.getDirectChatMetadata(jid, chatGuid).isGroup);
-    if (!configuredOwnerSelfThread && !exactApprovalBoundDirectSend) {
+    const andreaDeadline = andreaApproval
+      ? takeAndreaDispatch(andreaApproval, jid, text, options)
+      : undefined;
+    if (
+      !configuredOwnerSelfThread &&
+      !exactApprovalBoundDirectSend &&
+      andreaDeadline === undefined
+    ) {
       throw new ChannelDeliveryRejectedBeforeDispatchError(
         'BlueBubbles non-owner destinations require an exact approval-bound 1:1 message action.',
       );
@@ -5341,6 +5365,7 @@ export class BlueBubblesChannel implements Channel {
             renderedText,
             authorizationFence,
             authorizedOptions,
+            andreaDeadline,
           );
       const sentAt = new Date().toISOString();
       const deliveredJid = result.threadId?.startsWith('bb:')
@@ -5386,7 +5411,7 @@ export class BlueBubblesChannel implements Channel {
           ? error.message
           : 'Unknown BlueBubbles send error';
       this.noteReplySendFailure(jid, this.lastErrorText);
-      await this.maybeEscalateCrossSurfaceFallback();
+      if (!andreaApproval) await this.maybeEscalateCrossSurfaceFallback();
       this.emitHealth({
         state: 'degraded',
         alertDisposition: 'action_required',
