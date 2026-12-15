@@ -181,4 +181,34 @@ describe('private Andrea reader', () => {
     const rows = await readAndreaChat(config, 'bb:' + group);
     expect(rows[0].author).toBe('Unknown sender');
   });
+  it('keeps exact outgoing whitespace and refuses synthetic confirmation IDs', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json({
+          data: [
+            {
+              guid: 'real-guid',
+              text: ' Morning!\n',
+              isFromMe: true,
+              dateCreated: 1800000000000,
+            },
+            {
+              messageGuid: 'alternate',
+              body: 'Morning!',
+              isFromMe: true,
+              dateCreated: 1800000001000,
+            },
+          ],
+        }),
+      ),
+    );
+    const rows = await readAndreaChat(config, 'bb:' + group);
+    expect(rows[0]).toMatchObject({
+      id: 'bb:real-guid',
+      text: ' Morning!\n',
+      fromMe: true,
+    });
+    expect(rows[1].id).toBe('');
+  });
 });

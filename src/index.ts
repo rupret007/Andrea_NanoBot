@@ -134,6 +134,7 @@ import {
   primeBlueBubblesChatHistory,
   resolveBlueBubblesConfig,
 } from './channels/bluebubbles.js';
+import { startAndreaBridge } from './andrea-bridge.js';
 import { startBlueBubblesControlServer } from './bluebubbles-control-server.js';
 import {
   isWebBobReleaseAlertHold,
@@ -14212,6 +14213,7 @@ async function main(): Promise<void> {
   let blueBubblesReceiptInboxConsumer: BlueBubblesReceiptInboxConsumer | null =
     null;
   let ownerCockpitServer: ReturnType<typeof startOwnerCockpitServer> = null;
+  let andreaBridge: ReturnType<typeof startAndreaBridge> = null;
   let webBobBridgeServer: ReturnType<typeof startWebBobBridgeServer> = null;
 
   // This is the final shared cursor mutation during shutdown. The exit hook
@@ -14264,6 +14266,11 @@ async function main(): Promise<void> {
         blueBubblesControlServer?.close(() => resolve()),
       ).catch((err) =>
         logger.warn({ err }, 'BlueBubbles control API shutdown failed'),
+      );
+    }
+    if (andreaBridge) {
+      await new Promise<void>((resolve) =>
+        andreaBridge?.close(() => resolve()),
       );
     }
     if (webBobBridgeServer) {
@@ -22104,6 +22111,11 @@ async function main(): Promise<void> {
       ) || null,
   });
   ownerCockpitServer = startOwnerCockpitServer();
+  try {
+    andreaBridge = startAndreaBridge(blueBubblesChannelForRecovery);
+  } catch {
+    logger.warn('Private text bridge disabled by invalid settings.');
+  }
   webBobBridgeServer = startWebBobBridgeServer({
     getChannel: () =>
       channels.find(
