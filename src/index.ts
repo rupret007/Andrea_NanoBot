@@ -14269,7 +14269,9 @@ async function main(): Promise<void> {
       );
     }
     if (andreaBridge) {
-      await new Promise<void>((resolve) => andreaBridge?.close(() => resolve()));
+      await new Promise<void>((resolve) =>
+        andreaBridge?.close(() => resolve()),
+      );
     }
     if (webBobBridgeServer) {
       await new Promise<void>((resolve) =>

@@ -46990,7 +46990,13 @@ export function reserveAndreaApproval(
 
 // A restart cannot reopen the signed request window. Only random nonces persist.
 export function reserveAndreaNonce(nonce: string, now: number): boolean {
-  db.exec('CREATE TABLE IF NOT EXISTS andrea_bridge_nonces (nonce TEXT PRIMARY KEY, seen INTEGER NOT NULL)');
+  db.exec(
+    'CREATE TABLE IF NOT EXISTS andrea_bridge_nonces (nonce TEXT PRIMARY KEY, seen INTEGER NOT NULL)',
+  );
   db.prepare('DELETE FROM andrea_bridge_nonces WHERE seen < ?').run(now - 180);
-  return db.prepare('INSERT OR IGNORE INTO andrea_bridge_nonces VALUES (?,?)').run(nonce, now).changes === 1;
+  return (
+    db
+      .prepare('INSERT OR IGNORE INTO andrea_bridge_nonces VALUES (?,?)')
+      .run(nonce, now).changes === 1
+  );
 }
