@@ -6119,6 +6119,8 @@ export async function findAndreaChat(
     );
     if (name) results.push({ chatJid: 'bb:' + guid, name, isGroup: false });
   }
+  // A self-thread-only reader has no reason to open the production chat store.
+  if (direct.length === allowed.length) return results;
   for (const chat of getAllChats()) {
     const guid = extractBlueBubblesChatGuid(chat.jid);
     if (

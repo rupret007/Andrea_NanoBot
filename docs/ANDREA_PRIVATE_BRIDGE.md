@@ -22,3 +22,37 @@ On failure disable the listener, restart only the affected Mac bot and confirm t
 POST /v1/texts with application/json, fixed length up to 32 KiB. Send X-Andrea-Time (Unix seconds within 30 seconds), X-Andrea-Nonce (16 random bytes as lowercase hex) and X-Andrea-Mac. HMAC-SHA256 uses the hex key as UTF-8 text and returns lowercase hex. Join andrea/request/v1, POST, /v1/texts, time, nonce and exact UTF-8 body with LF, without a trailing LF. The success MAC joins andrea/response/v1, request MAC and exact response body. Discard any unsigned result. Never log headers, bodies or provider diagnostics.
 
 Operations are health, find_chat with query, read_chat with chat, and send_text with payload and proof. The proof signs andrea/send/v1, LF and the complete serialized owner instruction with the separate approval key. A provider ID alone does not confirm delivery. Only an exact outgoing history match counts.
+
+## Separate self-thread pilot (requires explicit deployment approval)
+
+Use the standalone entry point for first acceptance. Leave Andrea, the receipt
+inbox and the existing SSH reader running unchanged. Never run the integrated
+bridge and the pilot together. Review the exact built revision and Node 22
+dependencies first. Verify the effective tailnet policy permits only the intended
+bobserver identity to reach the Mini on TCP 38741, including a negative test
+from another tailnet peer. Do not expose the port through Serve or Funnel.
+
+Use a dedicated launch job with a clean environment, an owner-only 0700
+working directory outside both checkouts and a regular 0600 .env there.
+Keep the job disabled pending approval. Set ANDREA_BRIDGE_BIND to the Mini
+tailnet IP, ANDREA_BRIDGE_PEER to bobserver, ANDREA_BRIDGE_CHATS to only
+the existing canonical self GUID, ANDREA_BRIDGE_SEND=0, no ANDREA_TEXT_OWNER
+or ANDREA_TEXT_APPROVAL_KEY. Provision a dedicated ANDREA_BRIDGE_KEY privately.
+Only set ANDREA_BRIDGE_ENABLED=1 when approved. Never put values in a model
+environment, launch arguments, logs or Git.
+
+Run the reviewed dist/andrea-read-pilot.js with Node 22 as the Andrea owner,
+passing the original Andrea configuration directory as its only argument.
+The process needs read access to that directory and uses existing loopback
+BlueBubbles settings in place. It has no send channel. Treat the process as
+privileged because it can read provider credentials. Keep it separate from
+model processes. The pilot checks the canonical allowlist on requests and
+uses a dedicated read-nonces.sqlite in the private working directory.
+
+Expect no interruption to existing jobs. Require signed connected=true and
+writeConfigured=false, then verify one exact self match, ordered history
+(up to 30), rejection outside scope and existing service health. Record only
+pass/fail and counts. On failure stop only the approved pilot job, disable
+its activation, verify the port is closed and recheck Andrea, receipt inbox
+and the existing reader. Retain the nonce ledger across stops and upgrades.
+Never revert production databases, restore old approval state or retry sends.

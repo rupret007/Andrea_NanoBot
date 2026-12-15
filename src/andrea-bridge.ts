@@ -44,7 +44,17 @@ export function andreaSettings(env: NodeJS.ProcessEnv) {
 }
 
 type Settings = NonNullable<ReturnType<typeof andreaSettings>>;
-type Channel = Pick<BlueBubblesChannel, 'isConnected' | 'sendMessage'>;
+type Channel =
+  | Pick<BlueBubblesChannel, 'isConnected' | 'sendMessage'>
+  | {
+      isConnected(): Promise<boolean>;
+      sendMessage?: never;
+    };
+type ReadPilot = {
+  settings: Settings;
+  resolve: () => BlueBubblesConfig;
+  reserve: (nonce: string, now: number) => boolean;
+};
 type Packet = {
   peer: string;
   stamp: string;
@@ -57,7 +67,8 @@ export async function answerAndrea(
   settings: Settings,
   channel: Channel,
   packet: Packet,
-  resolve = resolveBlueBubblesConfig,
+  resolve: () => BlueBubblesConfig = resolveBlueBubblesConfig,
+  reserve = reserveAndreaNonce,
 ) {
   const { peer, stamp, nonce, mac, body } = packet;
   const now = Math.floor(Date.now() / 1000);
@@ -73,7 +84,7 @@ export async function answerAndrea(
   const expected = sign(
     ['andrea/request/v1', 'POST', '/v1/texts', stamp, nonce, body].join('\n'),
   );
-  requireValid(secureEqual(expected, mac) && reserveAndreaNonce(nonce, now));
+  requireValid(secureEqual(expected, mac) && reserve(nonce, now));
   const config = resolve();
   requireValid(
     config.enabled &&
@@ -92,6 +103,7 @@ export async function answerAndrea(
   requireValid(scoped.allowedChatGuids.length);
   const data = JSON.parse(body);
   const writable =
+    !!channel.sendMessage &&
     process.env.ANDREA_BRIDGE_SEND === '1' &&
     !!config.sendEnabled &&
     !!config.webhookSecret &&
@@ -101,7 +113,10 @@ export async function answerAndrea(
   let value: unknown;
   switch (data.op) {
     case 'health':
-      value = { connected: channel.isConnected(), writeConfigured: writable };
+      value = {
+        connected: await channel.isConnected(),
+        writeConfigured: writable,
+      };
       break;
     case 'find_chat':
       requireValid(typeof data.query === 'string' && data.query.length <= 256);
@@ -136,8 +151,9 @@ export async function answerAndrea(
   };
 }
 
-export function startAndreaBridge(channel?: Channel) {
-  const settings = andreaSettings(process.env);
+export function startAndreaBridge(channel?: Channel, pilot?: ReadPilot) {
+  const settings = pilot?.settings ?? andreaSettings(process.env);
+  requireValid(!pilot || !channel?.sendMessage);
   if (!settings || !channel) return null;
   requireValid(
     Object.entries(networkInterfaces()).some(
@@ -174,13 +190,19 @@ export function startAndreaBridge(channel?: Channel) {
         requireValid(bytes.length === size && req.complete);
         const header = (name: string) =>
           String(req.headers['x-andrea-' + name] ?? '');
-        const { result, mac } = await answerAndrea(settings, channel, {
-          peer,
-          stamp: header('time'),
-          nonce: header('nonce'),
-          mac: header('mac'),
-          body: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
-        });
+        const { result, mac } = await answerAndrea(
+          settings,
+          channel,
+          {
+            peer,
+            stamp: header('time'),
+            nonce: header('nonce'),
+            mac: header('mac'),
+            body: new TextDecoder('utf-8', { fatal: true }).decode(bytes),
+          },
+          pilot?.resolve,
+          pilot?.reserve,
+        );
         res.writeHead(200, {
           'Content-Type': 'application/json',
           'X-Andrea-Mac': mac,
