@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type * as BridgeModule from './web-bob-bridge.js';
 
 const settings = vi.hoisted(() => ({
   baseUrl: 'http://127.0.0.1:1234',
@@ -25,7 +26,7 @@ const bridgeStub = vi.hoisted(() => ({
   handleRequest: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock('./web-bob-bridge.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./web-bob-bridge.js')>()),
+  ...(await importOriginal<typeof BridgeModule>()),
   WebBobBridge: vi.fn(function () {
     return bridgeStub;
   }),

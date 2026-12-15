@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
+import type * as RuntimeModule from './container-runtime.js';
 import { EventEmitter } from 'events';
 import { PassThrough } from 'stream';
 
@@ -59,7 +60,7 @@ vi.mock('./mount-security.js', () => ({
 
 // Mock container-runtime
 vi.mock('./container-runtime.js', async () => {
-  const actual = await vi.importActual<typeof import('./container-runtime.js')>(
+  const actual = await vi.importActual<typeof RuntimeModule>(
     './container-runtime.js',
   );
   return {

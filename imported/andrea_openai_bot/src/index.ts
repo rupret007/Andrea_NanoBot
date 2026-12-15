@@ -26,6 +26,7 @@ import {
   getRegisteredChannelNames,
 } from './channels/registry.js';
 import {
+  type AvailableGroup,
   ContainerOutput,
   runContainerAgent,
   writeGroupsSnapshot,
@@ -232,7 +233,7 @@ function registerGroup(jid: string, group: RegisteredGroup): void {
  * Get available groups list for the agent.
  * Returns groups ordered by most recent activity.
  */
-export function getAvailableGroups(): import('./container-runner.js').AvailableGroup[] {
+export function getAvailableGroups(): AvailableGroup[] {
   const chats = getAllChats();
   const registeredJids = new Set(Object.keys(registeredGroups));
 

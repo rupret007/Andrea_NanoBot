@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type * as DatabaseModule from './db.js';
 import { findAndreaChat, readAndreaChat } from './channels/bluebubbles.js';
 
 const group = 'iMessage;+;fixture';
@@ -12,7 +13,7 @@ const config = {
   allowedChatGuids: [group, direct],
 };
 vi.mock('./db.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./db.js')>()),
+  ...(await importOriginal<typeof DatabaseModule>()),
   getAllChats: () => [
     { jid: 'bb:iMessage;+;fixture', name: 'Breakfast club' },
     { jid: 'bb:iMessage;+;another', name: 'Breakfast club' },
