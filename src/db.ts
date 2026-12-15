@@ -46966,3 +46966,24 @@ function migrateJsonState(): void {
     }
   }
 }
+
+// Reserve before entering the provider action. Never prune on success or
+// uncertainty. No draft text, recipient address or credentials are stored here.
+export function reserveAndreaApproval(
+  approval: string,
+  owner: string,
+  card: number,
+  message: number,
+): boolean {
+  db.exec(`CREATE TABLE IF NOT EXISTS andrea_telegram_approvals (
+    approval TEXT PRIMARY KEY, owner TEXT NOT NULL, card INTEGER NOT NULL, message INTEGER NOT NULL,
+    UNIQUE(owner,card), UNIQUE(owner,message)
+  )`);
+  return (
+    db
+      .prepare(
+        'INSERT OR IGNORE INTO andrea_telegram_approvals VALUES(?,?,?,?)',
+      )
+      .run(approval, owner, card, message).changes === 1
+  );
+}

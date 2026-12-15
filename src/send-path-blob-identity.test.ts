@@ -19,7 +19,7 @@ import type { RegisteredGroup } from './types.js';
 const PINNED_SEND_PATH_BLOBS = {
   // Merge of #51's Web Bob dispatch-approval gate with the Alexa type removal (#55).
   'src/message-actions.ts':
-    'ed3b91efe40e3437fcec83025711bdc221114635b865df04fa1ca0680a92a096',
+    'c8f6122097981c2f6ccf6f8bcbc6b19919ca3a896c3a6819a2e02e6d0142b327',
   'src/trusted-owner-review-surface.ts':
     '2e401cb1b0902f56085d8e6e61e07554af79f7cb4572ae0bc7de6630f4a897b1',
   'src/bluebubbles-outbound-request.ts':
@@ -27,7 +27,7 @@ const PINNED_SEND_PATH_BLOBS = {
   'src/bluebubbles-outbound-turn.ts':
     '66fb26455bdd1ca952db59b5ca18119ecb53c04dd2588714998bbf0763dd0906',
   'src/channels/bluebubbles.ts':
-    '6a7edac00919a14a64e2b7c7f65365426e0f3d0c49ddb7c46805b12d1885c7bb',
+    '9e0ad66e420a5f418c5a3831482ac6040e49778a7fa59aeb4ebdf1a0c1569b82',
   'src/channels/telegram.ts':
     '5022a42d1d669d48884bc37b78a040fc92de1bf99d9b0f3ef85a42d67203cbd9',
 } as const;
