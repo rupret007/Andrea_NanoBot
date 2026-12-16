@@ -59,8 +59,15 @@ type Channel =
     };
 type ReadPilot = {
   settings: Settings;
-  resolve: () => BlueBubblesConfig;
+  resolve?: () => BlueBubblesConfig;
+  reader?: (data: unknown) => Promise<unknown>;
   reserve: (nonce: string, now: number) => boolean;
+};
+type GroupOptions = {
+  store?: GroupSendStore;
+  transport?: GroupSendTransport;
+  now?: () => number;
+  report?: (failure: GroupSendFailure) => Promise<void>;
 };
 type Packet = {
   peer: string;
@@ -76,12 +83,8 @@ export async function answerAndrea(
   packet: Packet,
   resolve: () => BlueBubblesConfig = resolveBlueBubblesConfig,
   reserve = reserveAndreaNonce,
-  groupSend?: {
-    store?: GroupSendStore;
-    transport?: GroupSendTransport;
-    now?: () => number;
-    report?: (failure: GroupSendFailure) => Promise<void>;
-  },
+  groupSend?: GroupOptions,
+  reader?: ReadPilot['reader'],
 ) {
   const { peer, stamp, nonce, mac, body } = packet;
   const now = Math.floor(Date.now() / 1000);
@@ -98,6 +101,26 @@ export async function answerAndrea(
     ['andrea/request/v1', 'POST', '/v1/texts', stamp, nonce, body].join('\n'),
   );
   requireValid(secureEqual(expected, mac) && reserve(nonce, now));
+  requireValid(!reader || (!channel.sendMessage && !groupSend));
+  const data = JSON.parse(body);
+  const value = reader
+    ? await reader(data)
+    : await providerOperation(settings, channel, resolve, data, groupSend);
+  const result = JSON.stringify({ value });
+  requireValid(Buffer.byteLength(result) <= 524288);
+  return {
+    result,
+    mac: sign(['andrea/response/v1', expected, result].join('\n')),
+  };
+}
+
+async function providerOperation(
+  settings: Settings,
+  channel: Channel,
+  resolve: () => BlueBubblesConfig,
+  data: Record<string, unknown>,
+  groupSend?: GroupOptions,
+) {
   const config = resolve();
   requireValid(
     config.enabled &&
@@ -114,7 +137,6 @@ export async function answerAndrea(
     ),
   };
   requireValid(scoped.allowedChatGuids.length);
-  const data = JSON.parse(body);
   const writable =
     !!channel.sendMessage &&
     process.env.ANDREA_BRIDGE_SEND === '1' &&
@@ -171,17 +193,14 @@ export async function answerAndrea(
     default:
       throw new Error('Unsupported operation.');
   }
-  const result = JSON.stringify({ value });
-  requireValid(Buffer.byteLength(result) <= 524288);
-  return {
-    result,
-    mac: sign(['andrea/response/v1', expected, result].join('\n')),
-  };
+  return value;
 }
 
 export function startAndreaBridge(channel?: Channel, pilot?: ReadPilot) {
   const settings = pilot?.settings ?? andreaSettings(process.env);
-  requireValid(!pilot || !channel?.sendMessage);
+  requireValid(
+    !pilot || (!channel?.sendMessage && !!pilot.resolve !== !!pilot.reader),
+  );
   if (!settings || !channel) return null;
   requireValid(
     Object.entries(networkInterfaces()).some(
@@ -230,6 +249,8 @@ export function startAndreaBridge(channel?: Channel, pilot?: ReadPilot) {
           },
           pilot?.resolve,
           pilot?.reserve,
+          undefined,
+          pilot?.reader,
         );
         res.writeHead(200, {
           'Content-Type': 'application/json',

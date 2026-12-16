@@ -1,7 +1,11 @@
+import { Duplex, PassThrough } from 'node:stream';
+import * as files from './env.js';
+import { ownerReader } from './andrea-owner-reader.js';
+import { readerClient } from './andrea-reader-link.js';
 import Database from 'better-sqlite3';
 import { createHmac, randomBytes } from 'node:crypto';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
-import { pilotConnected, pilotScope } from './andrea-read-pilot.js';
+import { pilotConnected, pilotScope } from './andrea-owner-reader.js';
 import {
   answerAndrea,
   andreaSettings,
@@ -54,7 +58,7 @@ describe('Andrea self-thread pilot', () => {
       ['iMessage;+;other'],
       ['iMessage;-;+12025550124'],
     ])
-      expect(() => pilotScope({ ...settings, chats }, env)).toThrow();
+      expect(() => pilotScope({ chats }, env)).toThrow();
     for (const patch of [
       { BLUEBUBBLES_CANONICAL_SELF_THREAD_JID: '' },
       { BLUEBUBBLES_ALLOWED_CHAT_GUIDS: 'iMessage;+;other' },
@@ -144,4 +148,99 @@ describe('Andrea self-thread pilot', () => {
       ledger.close();
     }
   });
+});
+it('authenticates before forwarding and rechecks provider scope on every lookup', async () => {
+  const incoming = new PassThrough(),
+    outgoing = new PassThrough();
+  const client = Duplex.from({ readable: incoming, writable: outgoing });
+  const server = Duplex.from({ readable: outgoing, writable: incoming });
+  const ledger = new Database(':memory:');
+  const file = vi
+    .spyOn(files, 'readEnvFile')
+    .mockReturnValue({ ...env, BLUEBUBBLES_CONTROL_TOKEN: 'fixture' });
+  const forbidden = vi.fn(() => {
+    throw new Error('provider accessed from signer');
+  });
+  const fetch = vi.fn(async (url: URL | string) =>
+    typeof url === 'string'
+      ? Response.json({
+          ok: true,
+          service: 'bluebubbles-control',
+          connected: true,
+        })
+      : Response.json({
+          data:
+            url.pathname === '/api/v1/contact/query'
+              ? [{ displayName: 'Avery Example', phoneNumbers: [phone] }]
+              : [
+                  {
+                    guid: 'row',
+                    isFromMe: true,
+                    dateCreated: 1800000000000,
+                    text: 'Fixture',
+                  },
+                ],
+        }),
+  );
+  vi.stubGlobal('fetch', fetch);
+  try {
+    ownerReader(server, 'fixture');
+    const reader = readerClient(client, 'bb:' + self);
+    const run = (p: ReturnType<typeof make>) =>
+      answerAndrea(
+        settings,
+        { isConnected: async () => false },
+        p,
+        forbidden,
+        (n, t) => reserveAndreaNonce(n, t, ledger),
+        undefined,
+        reader,
+      );
+    const p = make({ op: 'health' });
+    await expect(run({ ...p, body: '{}' })).rejects.toThrow();
+    for (const op of ['send_text', 'prepare_group_send', 'send_group']) {
+      await expect(
+        run(
+          make({
+            op,
+            title: 'Fixture',
+            text: 'Synthetic',
+            approvalId: 'fixture',
+            proof: 'fixture',
+          }),
+        ),
+      ).rejects.toThrow();
+    }
+    for (const scheme of ['SMS', 'RCS']) {
+      await expect(
+        run(make({ op: 'read_chat', chat: 'bb:' + scheme + ';-;self' })),
+      ).rejects.toThrow();
+    }
+    expect(file).not.toHaveBeenCalled();
+    expect(JSON.parse((await run(p)).result).value).toEqual({
+      connected: true,
+      writeConfigured: false,
+    });
+    await expect(run(p)).rejects.toThrow();
+    const hits = JSON.parse(
+      (await run(make({ op: 'find_chat', query: 'Avery Example' }))).result,
+    ).value;
+    expect(hits).toHaveLength(1);
+    const request = { op: 'read_chat', chat: hits[0].chatJid };
+    expect(JSON.parse((await run(make(request))).result).value[0].id).toBe(
+      'bb:row',
+    );
+    file.mockReturnValue({
+      ...env,
+      BLUEBUBBLES_ALLOWED_CHAT_GUIDS: 'iMessage;+;other',
+    });
+    await expect(run(make(request))).rejects.toThrow();
+    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(forbidden).not.toHaveBeenCalled();
+  } finally {
+    file.mockRestore();
+    client.destroy();
+    server.destroy();
+    ledger.close();
+  }
 });

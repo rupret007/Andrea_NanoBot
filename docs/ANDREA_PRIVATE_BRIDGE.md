@@ -43,13 +43,33 @@ or ANDREA_TEXT_APPROVAL_KEY. Provision a dedicated ANDREA_BRIDGE_KEY privately.
 Only set ANDREA_BRIDGE_ENABLED=1 when approved. Never put values in a model
 environment, launch arguments, logs or Git.
 
-Run the reviewed dist/andrea-read-pilot.js with Node 22 as the Andrea owner,
-passing the original Andrea configuration directory as its only argument.
-The process needs read access to that directory and uses existing loopback
-BlueBubbles settings in place. It has no send channel. Treat the process as
-privileged because it can read provider credentials. Keep it separate from
-model processes. The pilot checks the canonical allowlist on requests and
-uses a dedicated read-nonces.sqlite in the private working directory.
+The standalone pilot now requires two Node 22 processes and an anonymous
+Unix socketpair. The old single-process command must stay disabled. Run
+`dist/andrea-read-pilot.js` with no arguments as a separate non-login UID
+in the private directory above. Only this UID may access the signing file
+and read-nonces.sqlite. Run `dist/andrea-owner-reader.js` as the existing
+Andrea owner in a separate clean directory with the original configuration
+directory as its only argument. It rechecks the canonical self thread and
+provider allowlist per request. Never grant the signing UID access to
+the original configuration or pass the bridge key to the reader.
+
+A trusted supervisor is required before deployment. It must verify both
+distinct non-root identities, use immutable reviewed executable and dependency
+paths, drop supplementary groups and privileges before executing either
+worker, and give each worker only its own connected socket endpoint on FD 3
+in addition to sanitized standard streams. Duplicate from a descriptor above
+3 to avoid retaining close-on-exec on the target. Close all supervisor
+copies. Never accept a socket supplied by a user, model or network client.
+The supervisor establishes peer identity. Node's descriptor check alone
+cannot authenticate the other UID. This change does not install a supervisor.
+
+The private link admits one operation at a time. It accepts only health,
+exact direct self lookup and read, correlates each response, rejects unexpected
+fields, and closes on timeout or framing loss. A supervisor must retire the
+pair on failure, retain the nonce ledger and avoid automatic request replay.
+On macOS after building, run `python3 scripts/check-andrea-link.py` with
+Node 22 on PATH for a same-user, synthetic socketpair smoke test. This
+does not verify production privileges, provider access or networking.
 
 Expect no interruption to existing jobs. Require signed connected=true and
 writeConfigured=false, then verify one exact self match, ordered history
