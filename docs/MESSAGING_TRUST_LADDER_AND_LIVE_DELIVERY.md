@@ -82,8 +82,11 @@ checks current registration, provider health, write permission, pause
 generation, recipient, and exact body before at most one provider attempt.
 `Draft...` and `Prepare...` wording use the same non-sending card contract.
 
-Every Messages delivery is AppleScript-only. Private API stays off, no direct
-HTTP-send path is allowed, and group recipients never enter dispatch.
+Companion and one-to-one Messages delivery is AppleScript-only. Private API
+stays off for that path, no direct HTTP-send path is allowed there, and group
+recipients never enter that dispatch. The owner-approved group send in
+[SENDING.md](SENDING.md) is separate: one Telegram `send` reply or API
+approval id posts through the Private API helper and does not fall back.
 
 ### Supported in V1
 

@@ -293,7 +293,7 @@ describe('command surface docs', () => {
 
     expect(companionGuide).toContain('AppleScript-only Messages path');
     expect(messagingGuide).toContain(
-      'Every Messages delivery is AppleScript-only',
+      'Companion and one-to-one Messages delivery is AppleScript-only',
     );
     expect(bluebubblesGuide).toContain('AppleScript path only');
     expect(securityGuide).toContain('only outbound send path');

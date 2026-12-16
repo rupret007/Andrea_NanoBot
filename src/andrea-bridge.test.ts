@@ -136,7 +136,7 @@ describe('Private text bridge', () => {
     ).rejects.toThrow();
   });
   it('has no raw send operation or approval bypass', async () => {
-    for (const op of ['send', 'send_text', 'other'])
+    for (const op of ['send', 'send_text', 'send_group', 'prepare_group_send', 'other'])
       await expect(
         run(packet({ op, payload: '{}', proof: 'fake' })),
       ).rejects.toThrow();

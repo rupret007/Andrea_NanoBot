@@ -135,6 +135,12 @@ import {
   resolveBlueBubblesConfig,
 } from './channels/bluebubbles.js';
 import { startAndreaBridge } from './andrea-bridge.js';
+import {
+  getGroupSendStore,
+  parseGroupSendReply,
+  parseGroupTextRequest,
+  runOwnerGroupSend,
+} from './andrea-group-send.js';
 import { startBlueBubblesControlServer } from './bluebubbles-control-server.js';
 import {
   isWebBobReleaseAlertHold,
@@ -6233,6 +6239,26 @@ async function processClaimedGroupMessages(
       now,
     });
   };
+  const tryHandleApprovedGroupSend = async (): Promise<boolean> => {
+    if (conversationChannel !== 'telegram') return false;
+    if (
+      !parseGroupTextRequest(lastContent) &&
+      !parseGroupSendReply(lastContent)
+    ) {
+      return false;
+    }
+    const result = await runOwnerGroupSend({
+      chatJid,
+      text: lastContent,
+      config: resolveBlueBubblesConfig(),
+      store: getGroupSendStore(),
+      now: now.getTime(),
+      beforeSend: () => onPrimaryDeliveryCommitted?.('group_send_committed'),
+    });
+    if (!result.handled) return false;
+    await channel.sendMessage(chatJid, result.reply);
+    return true;
+  };
   const tryHandleMessageActionFollowup = async (): Promise<boolean> => {
     const rawMessageActionText = lastContent;
     let messageActionCommandText =
@@ -11862,6 +11888,9 @@ async function processClaimedGroupMessages(
       return true;
     }
     if (await tryHandleDelegationRules()) {
+      return true;
+    }
+    if (await tryHandleApprovedGroupSend()) {
       return true;
     }
     if (await tryHandleMessageActionFollowup()) {
