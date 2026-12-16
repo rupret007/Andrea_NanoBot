@@ -6,6 +6,13 @@ import { secureEqual } from './secure-equal.js';
 import { reserveAndreaNonce } from './db.js';
 import { dispatchAndreaApproval } from './andrea-dispatch.js';
 import {
+  bridgeGroupSend,
+  groupSendDepsFrom,
+  type GroupSendFailure,
+  type GroupSendStore,
+  type GroupSendTransport,
+} from './andrea-group-send.js';
+import {
   findAndreaChat,
   readAndreaChat,
   resolveBlueBubblesConfig,
@@ -38,7 +45,7 @@ export function andreaSettings(env: NodeJS.ProcessEnv) {
       host !== peer &&
       /^[a-f0-9]{64}$/.test(key) &&
       key !== approval &&
-      chats.every((x) => /^iMessage;[+-];[^;\s/\\]+$/.test(x)),
+      chats.every((x) => /^(iMessage|SMS|RCS);[+-];[^;\s/\\]+$/.test(x)),
   );
   return { host, peer, key, chats };
 }
@@ -56,6 +63,12 @@ type ReadPilot = {
   reader?: (data: unknown) => Promise<unknown>;
   reserve: (nonce: string, now: number) => boolean;
 };
+type GroupOptions = {
+  store?: GroupSendStore;
+  transport?: GroupSendTransport;
+  now?: () => number;
+  report?: (failure: GroupSendFailure) => Promise<void>;
+};
 type Packet = {
   peer: string;
   stamp: string;
@@ -70,6 +83,7 @@ export async function answerAndrea(
   packet: Packet,
   resolve: () => BlueBubblesConfig = resolveBlueBubblesConfig,
   reserve = reserveAndreaNonce,
+  groupSend?: GroupOptions,
   reader?: ReadPilot['reader'],
 ) {
   const { peer, stamp, nonce, mac, body } = packet;
@@ -87,11 +101,11 @@ export async function answerAndrea(
     ['andrea/request/v1', 'POST', '/v1/texts', stamp, nonce, body].join('\n'),
   );
   requireValid(secureEqual(expected, mac) && reserve(nonce, now));
-  requireValid(!reader || !channel.sendMessage);
+  requireValid(!reader || (!channel.sendMessage && !groupSend));
   const data = JSON.parse(body);
   const value = reader
     ? await reader(data)
-    : await providerOperation(settings, channel, resolve, data);
+    : await providerOperation(settings, channel, resolve, data, groupSend);
   const result = JSON.stringify({ value });
   requireValid(Buffer.byteLength(result) <= 524288);
   return {
@@ -105,6 +119,7 @@ async function providerOperation(
   channel: Channel,
   resolve: () => BlueBubblesConfig,
   data: Record<string, unknown>,
+  groupSend?: GroupOptions,
 ) {
   const config = resolve();
   requireValid(
@@ -158,6 +173,21 @@ async function providerOperation(
         channel,
         data.payload,
         data.proof,
+      );
+      break;
+    case 'prepare_group_send':
+    case 'send_group':
+      requireValid(writable && (await channel.isConnected()));
+      requireValid(data && typeof data === 'object' && !Array.isArray(data));
+      value = await bridgeGroupSend(
+        data as Record<string, unknown>,
+        scoped,
+        groupSendDepsFrom(scoped, {
+          store: groupSend?.store,
+          transport: groupSend?.transport,
+          now: groupSend?.now?.(),
+          report: groupSend?.report,
+        }),
       );
       break;
     default:
@@ -219,6 +249,7 @@ export function startAndreaBridge(channel?: Channel, pilot?: ReadPilot) {
           },
           pilot?.resolve,
           pilot?.reserve,
+          undefined,
           pilot?.reader,
         );
         res.writeHead(200, {

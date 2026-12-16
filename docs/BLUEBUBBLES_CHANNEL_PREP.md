@@ -117,10 +117,12 @@ Allowed directly:
 - save / remind / track flows
 - explicit text handoffs
 
-Outbound Messages sends use the BlueBubbles AppleScript path only. Private API
-is never selected, including when the server advertises it or the server-info
-probe fails. The Private API probe is diagnostic only; it never chooses a send
-method. That send-path rule does not replace the existing approval fence: a
+Companion and one-to-one outbound Messages sends use the BlueBubbles
+AppleScript path only. Private API is never selected for that path, including
+when the server advertises it or the server-info probe fails. The Private API
+probe is diagnostic only; it never chooses a send method. The owner-approved
+group send in [SENDING.md](SENDING.md) is the only post that sets
+`private-api`, and only after a separate approval. That send-path rule does not replace the existing approval fence: a
 real contact send still requires a fresh owner-authored `send it` /
 `send it now` / `send now` in the registered Telegram front-door chat
 (Bob / `@andrea_nanobot`) or the configured Messages self-thread. QA, Karen, and ordinary contact threads never
