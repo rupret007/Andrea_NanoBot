@@ -132,6 +132,7 @@ Use these when you are enabling or validating specific capabilities:
 | Adaptive grounded intelligence         | [ADAPTIVE_GROUNDED_INTELLIGENCE.md](ADAPTIVE_GROUNDED_INTELLIGENCE.md)                     |
 | Grounded response intelligence         | [GROUNDED_RESPONSE_INTELLIGENCE.md](GROUNDED_RESPONSE_INTELLIGENCE.md)                     |
 | Messaging Trust Ladder / Live Delivery | [MESSAGING_TRUST_LADDER_AND_LIVE_DELIVERY.md](MESSAGING_TRUST_LADDER_AND_LIVE_DELIVERY.md) |
+| Phone-approved group texts             | [SENDING.md](SENDING.md)                                                                   |
 | Outcome Tracking / Reviews             | [OUTCOME_TRACKING_AND_REVIEWS.md](OUTCOME_TRACKING_AND_REVIEWS.md)                         |
 | Adaptive cognition core and rollout    | [ADAPTIVE_COGNITIVE_CORE.md](ADAPTIVE_COGNITIVE_CORE.md)                                   |
 | Adaptive cognition live dogfood gate   | [ADAPTIVE_COGNITION_DOGFOOD.md](ADAPTIVE_COGNITION_DOGFOOD.md)                             |
