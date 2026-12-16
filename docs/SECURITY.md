@@ -258,10 +258,14 @@ When changing behavior, keep these rules intact:
   in for action approval
 - do not store a raw conversation merely to justify a commitment transition
 - do not document a feature as baseline if it still depends on same-day validation
-- do not send BlueBubbles/Messages traffic through Private API; AppleScript is
-  the only outbound send path, including when the server advertises Private API
-  or the server-info probe fails. The Private API probe is diagnostic only and
-  never selects a send method
+- do not send ordinary BlueBubbles/Messages traffic through Private API.
+  AppleScript remains the only outbound send path for companion and
+  one-to-one sends, including when the server advertises Private API or the
+  server-info probe fails. The Private API probe is diagnostic only and never
+  selects that method. The owner-approved group send in
+  [SENDING.md](SENDING.md) is the exception: after one Telegram or API
+  approval it posts `private-api` so the text does not wait on a Mac dialog,
+  and it does not fall back to AppleScript
 - do not treat QA, Karen, or ordinary contact/group threads as
   send-authorization surfaces, including Telegram JIDs such as `tg:qa` or
   `tg:karen` that reuse a main-looking group record, numeric Telegram JIDs
@@ -281,7 +285,7 @@ When changing behavior, keep these rules intact:
   sends still require a fresh owner `send it` / `send it now` / `send now`
   in the registered Telegram front-door chat (Bob) or the configured Messages
   self-thread. Bare `yes` / `ok` never authorize. Dispatch and scheduled-send
-  deferral also fail-close those callers.   Named who-do-I-owe grounding may
+  deferral also fail-close those callers. Named who-do-I-owe grounding may
   read a synced Messages thread only from that same trusted owner surface;
   generic who-do-I-owe does not crawl unnamed inbox threads. After a named
   owed-reply, `draft Bob` or a seed-bound `yes` creates an unsent

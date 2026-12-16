@@ -193,11 +193,29 @@ it('authenticates before forwarding and rechecks provider scope on every lookup'
         p,
         forbidden,
         (n, t) => reserveAndreaNonce(n, t, ledger),
+        undefined,
         reader,
       );
     const p = make({ op: 'health' });
     await expect(run({ ...p, body: '{}' })).rejects.toThrow();
-    await expect(run(make({ op: 'send_text' }))).rejects.toThrow();
+    for (const op of ['send_text', 'prepare_group_send', 'send_group']) {
+      await expect(
+        run(
+          make({
+            op,
+            title: 'Fixture',
+            text: 'Synthetic',
+            approvalId: 'fixture',
+            proof: 'fixture',
+          }),
+        ),
+      ).rejects.toThrow();
+    }
+    for (const scheme of ['SMS', 'RCS']) {
+      await expect(
+        run(make({ op: 'read_chat', chat: 'bb:' + scheme + ';-;self' })),
+      ).rejects.toThrow();
+    }
     expect(file).not.toHaveBeenCalled();
     expect(JSON.parse((await run(p)).result).value).toEqual({
       connected: true,
