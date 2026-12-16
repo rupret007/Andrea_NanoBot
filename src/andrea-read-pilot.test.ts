@@ -67,6 +67,57 @@ describe('Andrea self-thread pilot', () => {
     ])
       expect(() => pilotScope(settings, { ...env, ...patch })).toThrow();
   });
+  it.each([
+    [6100, true],
+    [8100, false],
+  ] as const)(
+    'bounds control health at 8s for a %ims response',
+    async (delay, expected) => {
+      vi.useFakeTimers();
+      const timeout = vi
+        .spyOn(AbortSignal, 'timeout')
+        .mockImplementation((ms) => {
+          const controller = new AbortController();
+          setTimeout(() => controller.abort(), ms);
+          return controller.signal;
+        });
+      try {
+        const fetch = vi.fn(
+          (_url: string, { signal }: { signal: AbortSignal }) =>
+            new Promise<Response>((resolve, reject) => {
+              const timer = setTimeout(
+                () =>
+                  resolve(
+                    Response.json({
+                      service: 'bluebubbles-control',
+                      ok: true,
+                      connected: true,
+                    }),
+                  ),
+                delay,
+              );
+              signal.addEventListener(
+                'abort',
+                () => {
+                  clearTimeout(timer);
+                  reject(signal.reason);
+                },
+                { once: true },
+              );
+            }),
+        );
+        vi.stubGlobal('fetch', fetch);
+        const result = pilotConnected({ BLUEBUBBLES_CONTROL_TOKEN: 'fixture' });
+        await vi.advanceTimersByTimeAsync(delay);
+        expect(await result).toBe(expected);
+        expect(fetch).toHaveBeenCalledTimes(1);
+        expect(timeout).toHaveBeenCalledWith(8000);
+      } finally {
+        timeout.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
   it('probes only the original loopback control service without redirects', async () => {
     const fetch = vi.fn(async () =>
       Response.json({

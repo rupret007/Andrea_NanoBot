@@ -53,7 +53,9 @@ export async function pilotConnected(control: Record<string, string>) {
   try {
     const response = await fetch('http://127.0.0.1:' + port + '/health', {
       redirect: 'error',
-      signal: AbortSignal.timeout(2500),
+      // Control health builds operator diagnostics synchronously. Leave
+      // headroom for a slow response within the reader link's 12s limit.
+      signal: AbortSignal.timeout(8000),
       headers: { Authorization: 'Bearer ' + token },
     });
     if (!response.ok) return false;
