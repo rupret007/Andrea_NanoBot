@@ -71,6 +71,47 @@ On macOS after building, run `python3 scripts/check-andrea-link.py` with
 Node 22 on PATH for a same-user, synthetic socketpair smoke test. This
 does not verify production privileges, provider access or networking.
 
+### Mac process supervisor (review only)
+
+`scripts/andrea-mac-pair.c` is a separate macOS launcher. Nothing installs
+or starts it automatically. Run `bash scripts/test-andrea-mac-pair.sh` as
+an ordinary Mac user with the Command Line Tools. This compiles both builds,
+checks that the production build refuses the ordinary user, and exercises
+the fixture's environment, descriptor filtering across both execs, file
+permissions, bidirectional probe and failed-worker cleanup. The test leaves
+its private build directory under TMPDIR. Never install a PAIR_FIXTURE build.
+
+Before authorizing the administrator probe, review and independently verify
+the exact production source and binary. The expected layout is a root-owned
+`/Library/AndreaPilot` with a root-owned executable `pair` (0755, never
+setuid), a separate `release` tree and a 0700 `state` owned by the dedicated
+non-login user and group `_andreapilot` (both numeric IDs 489). Check for
+ID conflicts locally. The state directory must contain a zero-byte 0600
+`empty-canary` owned by that user. The administrator supplies the verified
+Andrea owner's numeric UID. Never derive it from model input.
+
+The administrator-only `probe <owner-uid>` mode does not load Node, parse
+configuration, bind any port or send a message. Both children drop groups,
+GID and UID. They check access to the original provider file by metadata
+only. Only the owner should be able to read it. Only the signer should be
+able to read the canary. The probe re-executes the same binary without
+privileges, rechecks IDs, checks a deliberately excluded descriptor, and
+exchanges one fixed byte each way over the inherited socket. Require exit
+zero. Stop on any failure and preserve state. Never loosen permissions to
+pass the probe.
+
+Live operation requires separate authorization. Use only a reviewed system
+launchd job with `run <owner-uid>`, no automatic restart and no inherited
+secrets. The release must contain a verified Node 22 at `bin/node`, the
+two compiled workers under `dist`, and their local dependencies. Package
+regular files and directories only, omitting development tools and bin
+links. The launcher rejects symlinks, hard-linked files, extended ACLs,
+non-root ownership and group/world writes there. Independently verify
+the manifest, parent paths, native libraries and loader search paths.
+Mode checks do not verify signed provenance or external libraries.
+Keep the operator probe and live launch decisions separate. If either
+worker exits, the supervisor retires the sibling and exits without retry.
+
 Expect no interruption to existing jobs. Require signed connected=true and
 writeConfigured=false, then verify one exact self match, ordered history
 (up to 30), rejection outside scope and existing service health. Record only
