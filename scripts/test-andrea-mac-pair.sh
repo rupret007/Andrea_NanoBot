@@ -21,6 +21,11 @@ done
 start=$SECONDS
 if ./pair-test crash 501; then exit 1; else [[ $? == 1 ]]; fi
 (( SECONDS-start >= 2 && SECONDS-start < 5 ))
+# Stall both workers before their normal probe timeout. Both ignore TERM.
+# The parent watchdog must retire them on one shared deadline.
+start=$SECONDS
+if ./pair-test stall 501; then exit 1; else [[ $? == 1 ]]; fi
+(( SECONDS-start >= 3 && SECONDS-start < 5 ))
 cat > paths.c <<'TEST'
 #define main supervisor_main
 #include "pair.c"

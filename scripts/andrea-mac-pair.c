@@ -157,6 +157,12 @@ static void worker(bool signer, const char *mode, char *owner) {
   (void)owner;
   require(getuid() != 0 && getuid() == geteuid() && !getenv("PAIR_SENTINEL"));
   require(fcntl(99, F_GETFD) == -1 && errno == EBADF);
+  if (!strcmp(mode, "stall")) {
+    signal(SIGTERM, SIG_IGN);
+    alarm(8);
+    for (;;)
+      pause();
+  }
   if (!strcmp(mode, "crash")) {
     char byte = 0;
     alarm(5);
@@ -242,19 +248,30 @@ static pid_t start(int endpoint, char *role, char *mode, char *owner) {
 }
 
 // Only signal an unreaped direct child. Never restart or replay a request.
-static void retire(pid_t pid) {
-  if (pid <= 0)
-    return;
-  kill(pid, SIGTERM);
-  for (int i = 0; i < 40; i++) {
-    pid_t result = waitpid(pid, NULL, WNOHANG);
-    if (result == pid || (result < 0 && errno == ECHILD))
+static void retire(pid_t first, pid_t second) {
+  pid_t child[] = {first, second};
+  for (int i = 0; i < 2; i++)
+    if (child[i] > 0)
+      kill(child[i], SIGTERM);
+  for (int tick = 0; tick < 40; tick++) {
+    for (int i = 0; i < 2; i++) {
+      if (child[i] <= 0)
+        continue;
+      pid_t result = waitpid(child[i], NULL, WNOHANG);
+      if (result == child[i] || (result < 0 && errno == ECHILD))
+        child[i] = -1;
+    }
+    if (child[0] <= 0 && child[1] <= 0)
       return;
     usleep(50000);
   }
-  kill(pid, SIGKILL);
-  while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {
-  }
+  for (int i = 0; i < 2; i++)
+    if (child[i] > 0)
+      kill(child[i], SIGKILL);
+  for (int i = 0; i < 2; i++)
+    if (child[i] > 0)
+      while (waitpid(child[i], NULL, 0) < 0 && errno == EINTR) {
+      }
 }
 
 int main(int argc, char **argv) {
@@ -272,7 +289,7 @@ int main(int argc, char **argv) {
   require(argc == 3);
   bool probe = !strcmp(argv[1], "probe");
 #ifdef PAIR_FIXTURE
-  require(probe || !strcmp(argv[1], "crash"));
+  require(probe || !strcmp(argv[1], "crash") || !strcmp(argv[1], "stall"));
 #else
   require(probe || (!strcmp(argv[1], "run") && getppid() == 1));
   struct stat s;
@@ -284,6 +301,13 @@ int main(int argc, char **argv) {
 #endif
   require(signal(SIGCHLD, SIG_DFL) != SIG_ERR &&
           signal(SIGINT, stop) != SIG_ERR && signal(SIGTERM, stop) != SIG_ERR);
+  require(signal(SIGALRM, stop) != SIG_ERR);
+  if (probe)
+    alarm(12);
+#ifdef PAIR_FIXTURE
+  if (!strcmp(argv[1], "stall"))
+    alarm(1);
+#endif
   int pair[2];
   require(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
   pid_t reader = start(pair[0], "reader", argv[1], argv[2]);
@@ -312,7 +336,7 @@ int main(int argc, char **argv) {
       continue;
     success = probe && WIFEXITED(status) && WEXITSTATUS(status) == 0;
   }
-  retire(signer);
-  retire(reader);
+  alarm(0);
+  retire(signer, reader);
   return success && !stopping ? 0 : 1;
 }
