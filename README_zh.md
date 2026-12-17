@@ -1,5 +1,7 @@
 # Andrea_NanoBot 中文摘要
 
+恢复私有 iMessage 试点前，请先查看 [Mac 端恢复说明](docs/ANDREA_PRIVATE_BRIDGE.md#restored-gateway-checkpoint)。保持现有消息服务运行。完成离线安装并不意味着已获准发送消息。
+
 Andrea_NanoBot 是基于 NanoClaw 隔离运行时构建的 Andrea 实用型助手仓库。
 
 ## 当前重点

@@ -6,6 +6,8 @@
   Andrea_NanoBot is the merged home for Andrea's Telegram-first orchestration shell, built on NanoClaw isolation and expanded with curated OpenClaw skills.
 </p>
 
+**Private iMessage pilot.** See the [Mac recovery checkpoint](docs/ANDREA_PRIVATE_BRIDGE.md#restored-gateway-checkpoint) before starting a listener. The existing messaging provider and the optional read-only pilot have separate lifecycles. A successful offline install does not authorize sending.
+
 <p align="center">
   This repository is now the canonical Andrea codebase. The older <code>ANDREA/nanoclaw</code> checkout is reference-only and should not be used as the runtime root.
 </p>

@@ -1,5 +1,7 @@
 # Sending a group text
 
+**Private read pilot.** The group workflow below does not apply to the self-thread pilot. Leave sending disabled and the approval key absent. Follow the [recovery checkpoint](ANDREA_PRIVATE_BRIDGE.md#restored-gateway-checkpoint) before resuming. Reading a summary never grants permission to send.
+
 Andrea sends a group iMessage, SMS, or RCS text only after you approve that exact wording. Approval is a reply in your owner Telegram chat, or a signed call to the private bridge. It is not a dialog on a Mac. One approval sends once, lasts 15 minutes, and does not cover edited wording.
 
 Ordinary one-to-one replies still use the AppleScript send path. This group path is the exception: after approval it asks the local BlueBubbles server to send with its Private API helper, then reads the chat log. It does not fall back to AppleScript, and it does not send a second time when the log does not show the text.

@@ -1,5 +1,7 @@
 # Andrea_NanoBot 日本語サマリー
 
+プライベート iMessage の試験運用を再開する前に、[Mac 側の復旧手順](docs/ANDREA_PRIVATE_BRIDGE.md#restored-gateway-checkpoint)を確認してください。既存のメッセージサービスは稼働させたままにします。オフラインでのインストールだけでは、送信は許可されません。
+
 Andrea_NanoBot は、NanoClaw の分離ランタイムを土台にした Andrea の実運用向けアシスタントです。
 
 ## 現在の要点

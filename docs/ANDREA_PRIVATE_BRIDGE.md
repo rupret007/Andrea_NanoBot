@@ -11,6 +11,31 @@ This listener is off by default. It belongs to the Mac process. No endpoint is a
 | ANDREA_BRIDGE_SEND                             | Leave unset for reads. 1 enables the separate approval gate                                                                                            |
 | ANDREA_TEXT_OWNER and ANDREA_TEXT_APPROVAL_KEY | Registered owner Telegram ID and a second independently generated 32-byte hex key. Only the trusted owner handler and Mac verifier may access this key |
 
+## Restored gateway checkpoint
+
+On December 16, 2026 the Linux operator restored the previous Telegram gateway
+before transferring the checkpoint. The Mac provider and receipt inbox were
+running. The separate Mini pilot was unloaded and the private port was closed.
+No completed pairing or scope receipt was observed. Recheck those facts locally.
+The existence of installed helpers does not prove a successful live read.
+
+- Leave the original services running. Do not pair against the expired window,
+  repeat credential provisioning or delete pending key material.
+- Inspect the protected Mini state through the trusted local operator path.
+  Preserve any partial pair, audit trail, nonce ledger and receipt history.
+  A missing public receipt alone cannot rule out a staged key.
+- Wait for a verified Linux re-entry path that preserves both encrypted slots.
+  The prior maintenance hold ended. Starting Mini pairing now could strand
+  a partial pair. Never probe the one-shot pairing listener.
+- Before activation require independent matching fingerprints for pairing
+  and scope, exact self-thread binding, effective peer restrictions, a
+  supervised read-only launch and separate live acceptance. Do not add
+  a send credential to the pilot or start both bridge implementations.
+
+See the [cross-host handoff](https://github.com/rupret007/Cursor-OpenClaw-Integration/blob/main/docs/ANDREA_RESTORED_GATEWAY.md)
+for evidence, recovery limits and remaining work. The following instructions
+describe subsequent authorized operation.
+
 ## Check and rollback
 
 Before an approved change, snapshot the current release and config locally. Rehearse restoring the previous release in isolation with sending disabled. Check the BlueBubbles loopback service and the existing pause controls. Enable reads first. Use the signed health operation from bobserver. Expect connected true and writeConfigured false. This checks channel and configuration only. Verify a self-thread lookup and history read separately. Confirm an unrelated peer cannot connect. Do not enable sending until Jeff approves the self-thread test.
