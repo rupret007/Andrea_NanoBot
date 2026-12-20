@@ -159,11 +159,11 @@ describe('recent text review', () => {
     );
 
     expect(item?.summaryText).toContain(
-      'Grounded plan: Committed — Avery: bring the folding chairs. Deadline: by Friday.',
+      'Grounded plan: Committed: Avery: bring the folding chairs. Deadline: Fri, Apr 17 (overdue).',
     );
     expect(
       formatRecentTextReviewReply({ result, channel: 'telegram' }),
-    ).toContain('Deadline: by Friday.');
+    ).toContain('Deadline: Fri, Apr 17 (overdue).');
   });
 
   it('surfaces concise imperative requests as unresolved owner action items without drafts or automatic actions', async () => {

@@ -471,7 +471,7 @@ describe('assistant capabilities', () => {
     expect(result.replyText).toContain('lock the set list');
     expect(result.replyText).toContain('load-in for Friday');
     expect(result.replyText).toContain(
-      'Pending proposal — Shared plan: lock the set list and confirm load-in for Friday. Deadline: not stated.',
+      'Pending proposal: Shared plan: lock the set list and confirm load-in for Friday. Deadline: not stated.',
     );
     expect(result.replyText).toContain('Synthesis: Visible output is local');
     expect(result.replyText).toContain(
@@ -1680,7 +1680,7 @@ describe('assistant capabilities', () => {
     );
     expect(result.replyText).toContain('Commitments and decisions');
     expect(result.replyText).toContain(
-      "Decided — Shared plan: use Fallout's worldbuilding as Friday's discussion topic. Deadline: not stated.",
+      "Decided: Shared plan: use Fallout's worldbuilding as Friday's discussion topic. Deadline: not stated.",
     );
     expect(result.replyText).toContain(
       'Synthesis: OpenAI generated the Themes wording',

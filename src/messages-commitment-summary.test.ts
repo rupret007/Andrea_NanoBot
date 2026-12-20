@@ -4,6 +4,7 @@ import {
   extractGroundedMessagesPlanFacts,
   formatGroundedMessagesPlanFact,
   formatGroundedMessagesPlanTimestamp,
+  resolveDeadline,
 } from './messages-commitment-summary.js';
 import type { NewMessage } from './types.js';
 
@@ -27,9 +28,13 @@ function message(input: {
   };
 }
 
-function extract(messages: NewMessage[]) {
+const timeZone = 'America/Chicago';
+
+function extract(messages: NewMessage[], now = new Date('2026-12-19T15:00Z')) {
   return extractGroundedMessagesPlanFacts({
     messages,
+    now,
+    timeZone,
     getSpeakerLabel: (candidate) =>
       candidate.is_from_me ? 'You' : candidate.sender_name,
     getSecondPersonLabel: (candidate) =>
@@ -38,6 +43,90 @@ function extract(messages: NewMessage[]) {
 }
 
 describe('grounded Messages commitments and decisions', () => {
+  it('anchors tomorrow to the message and marks it overdue when read later', () => {
+    const [fact] = extract([
+      message({
+        id: 'setlist',
+        content: "I'll send the setlist tomorrow.",
+        timestamp: '2026-12-10T15:00Z',
+      }),
+    ]);
+
+    expect(fact).toMatchObject({
+      deadline: 'tomorrow',
+      dueAt: '2026-12-11',
+      overdue: true,
+    });
+    const summary = formatGroundedMessagesPlanFact(fact, { timeZone });
+    expect(summary).toContain(
+      'Committed: Avery: send the setlist. Deadline: Fri, Dec 11 (overdue).',
+    );
+    expect(summary).not.toMatch(/[\u2013\u2014]/);
+  });
+
+  it.each<[string, string, string | null, string]>([
+    ['Friday', '2026-12-09', '2026-12-11', 'day'],
+    ['by Friday', '2026-12-11', '2026-12-18', 'day'],
+    ['next week', '2026-12-10', '2026-12-14', 'week'],
+    ['next week', '2026-12-14', '2026-12-21', 'week'],
+    ['today', '2026-12-10', '2026-12-10', 'day'],
+    ['tonight', '2026-12-10', '2026-12-10', 'part_of_day'],
+    ['by end of day', '2026-12-10', '2026-12-10', 'part_of_day'],
+    ['tomorrow morning', '2026-12-31', '2027-01-01', 'part_of_day'],
+    ['next Tuesday at 9 am', '2026-07-16', '2026-07-21', 'part_of_day'],
+    ['on July 20', '2026-07-16', '2026-07-20', 'day'],
+    ['on 7/20/2026', '2026-07-16', '2026-07-20', 'day'],
+    ['before 2026-07-20', '2026-07-16', '2026-07-20', 'day'],
+    ['February 30', '2026-01-01', null, 'day'],
+    ['sometime', '2026-12-10', null, 'day'],
+  ])('resolves %s stated on %s', (raw, date, dueAt, precision) => {
+    expect(resolveDeadline(raw, date + 'T15:00Z', timeZone)).toEqual({
+      raw,
+      dueAt,
+      precision,
+    });
+  });
+
+  it('leaves relative deadlines unresolved without a valid message timestamp', () => {
+    expect(resolveDeadline('tomorrow', 'invalid', timeZone).dueAt).toBeNull();
+  });
+
+  it('uses local calendar days across the spring clock change', () => {
+    const messages = [
+      message({
+        id: 'local-midnight',
+        content: "I'll call tomorrow.",
+        timestamp: '2026-03-08T05:30Z', // Mar 7, 11:30 PM CST
+      }),
+    ];
+    const [due] = extract(messages, new Date('2026-03-09T04:59Z'));
+    expect(due).toMatchObject({ dueAt: '2026-03-08', overdue: false });
+    expect(formatGroundedMessagesPlanFact(due, { timeZone })).toContain(
+      'Deadline: Sun, Mar 8.',
+    );
+    expect(extract(messages, new Date('2026-03-09T05:00Z'))[0].overdue).toBe(
+      true,
+    );
+  });
+
+  it('keeps an undated time as evidence without inventing a due date', () => {
+    const [fact] = extract([
+      message({
+        id: 'time-only',
+        content: "I'll share notes — sections 1–3 at 3:30 pm.",
+        timestamp: '2026-12-10T15:00Z',
+      }),
+    ]);
+    expect(fact).toMatchObject({
+      deadline: 'at 3:30 pm',
+      dueAt: null,
+      overdue: false,
+    });
+    const summary = formatGroundedMessagesPlanFact(fact);
+    expect(summary).toContain('Deadline: not stated.');
+    expect(summary).not.toMatch(/[\u2013\u2014]/);
+  });
+
   it('extracts an explicit person, action, and stated deadline', () => {
     const facts = extract([
       message({
@@ -72,6 +161,8 @@ describe('grounded Messages commitments and decisions', () => {
       actor: 'You',
       action: 'call the venue',
       deadline: null,
+      dueAt: null,
+      overdue: false,
     });
     expect(formatGroundedMessagesPlanFact(fact!)).toContain(
       'Deadline: not stated.',
@@ -234,6 +325,23 @@ describe('grounded Messages commitments and decisions', () => {
       deadline: 'by Friday',
     });
     expect(facts[0]?.evidence).not.toContain('salad');
+  });
+
+  it('removes the same speaker’s cancelled commitment before reporting overdue facts', () => {
+    expect(
+      extract([
+        message({
+          id: 'cancelled-plan',
+          content: "I'll send the setlist tomorrow.",
+          timestamp: '2026-12-10T15:00Z',
+        }),
+        message({
+          id: 'cancellation',
+          content: 'Scratch that.',
+          timestamp: '2026-12-10T16:00Z',
+        }),
+      ]),
+    ).toEqual([]);
   });
 
   it("does not let one person's vague plan change erase another person's commitment", () => {
