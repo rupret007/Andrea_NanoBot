@@ -14,6 +14,9 @@ export interface GroundedMessagesPlanFact {
   sourceSpeaker: string;
   action: string;
   deadline: string | null;
+  /** ISO calendar date in the owner's time zone, without an implied clock time. */
+  dueAt: string | null;
+  overdue: boolean;
   evidence: string;
   messageId: string;
   timestamp: string;
@@ -30,22 +33,114 @@ function cleanAction(value: string): string {
     .trim();
 }
 
+const time =
+  '(?:noon|midnight|\\d{1,2}(?::\\d{2})?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?)';
+const weekdays =
+  'sunday monday tuesday wednesday thursday friday saturday'.split(' ');
+const months =
+  'january february march april may june july august september october november december'.split(
+    ' ',
+  );
+
+const clockSuffix = new RegExp(` at ${time}$`);
+const relativeDate =
+  /(?:today|tomorrow|tonight)(?: (?:morning|afternoon|evening|night))?/;
+const relativeDay = new RegExp(`^${relativeDate.source}$`);
+
+function localDate(date: Date, timeZone: string): string | null {
+  if (!Number.isFinite(date.getTime())) return null;
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(date);
+  } catch (error) {
+    if (error instanceof RangeError) return null;
+    throw error;
+  }
+}
+
+function explicitDate(text: string, stated: string): string | null {
+  const named = text.match(
+    /^([a-z]+) (\d{1,2})(?:st|nd|rd|th)?(?:,? (\d{4}))?$/,
+  );
+  const numeric = text.match(/^(\d{1,2})[/-](\d{1,2})(?:[/-](\d{2}|\d{4}))?$/);
+  let iso = text;
+  const match = named ?? numeric;
+  if (match) {
+    const month = named ? months.indexOf(named[1]) + 1 : Number(match[1]);
+    const year =
+      match[3]?.length === 2
+        ? `20${match[3]}`
+        : (match[3] ?? stated.slice(0, 4));
+    iso = `${year}-${String(month).padStart(2, '0')}-${match[2].padStart(2, '0')}`;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const date = new Date(iso);
+  return Number.isFinite(date.getTime()) && date.toISOString().startsWith(iso)
+    ? iso
+    : null;
+}
+
+export function resolveDeadline(
+  raw: string,
+  statedAtIso: string,
+  timeZone = TIMEZONE,
+): {
+  raw: string;
+  dueAt: string | null;
+  precision: 'day' | 'part_of_day' | 'week';
+} {
+  const text = normalizePlanText(raw)
+    .toLowerCase()
+    .replace(/^(?:by|before|on) /, '');
+  const day = text.replace(clockSuffix, '');
+  const precision =
+    day === 'next week' || day === 'this week'
+      ? 'week'
+      : day !== text ||
+          /\b(?:tonight|morning|afternoon|evening|night|end of|at)\b/.test(day)
+        ? 'part_of_day'
+        : 'day';
+  const stated = localDate(new Date(statedAtIso), timeZone);
+  if (!stated) return { raw, dueAt: null, precision };
+
+  // Use UTC for arithmetic on the local date so DST cannot shift the day.
+  const date = new Date(stated);
+  const weekday =
+    day === 'next week'
+      ? 1
+      : weekdays.indexOf(day.replace(/^(?:this|next) /, ''));
+  if (weekday >= 0) {
+    date.setUTCDate(
+      date.getUTCDate() + ((weekday - date.getUTCDay() + 7) % 7 || 7),
+    );
+  } else if (relativeDay.test(day)) {
+    if (day.startsWith('tomorrow')) date.setUTCDate(date.getUTCDate() + 1);
+  } else if (
+    /^(?:this (?:morning|afternoon|evening)|(?:the )?end of (?:the )?day)$/.test(
+      day,
+    )
+  ) {
+    return { raw, dueAt: stated, precision };
+  } else {
+    return { raw, dueAt: explicitDate(day, stated), precision };
+  }
+  return { raw, dueAt: date.toISOString().slice(0, 10), precision };
+}
+
 function splitExplicitDeadline(value: string): {
   action: string;
   deadline: string | null;
 } {
   const action = cleanAction(value);
-  const time =
-    '(?:noon|midnight|\\d{1,2}(?::\\d{2})?(?:\\s*(?:a\\.?m\\.?|p\\.?m\\.?))?)';
-  const weekday =
-    '(?:(?:this|next)\\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)';
-  const monthDate =
-    '(?:january|february|march|april|may|june|july|august|september|october|november|december)\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?';
+  const weekday = `(?:(?:this|next)\\s+)?(?:${weekdays.join('|')})`;
+  const monthDate = `(?:${months.join('|')})\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?`;
   const numericDate =
     '(?:\\d{1,2}[/-]\\d{1,2}(?:[/-]\\d{2,4})?|\\d{4}-\\d{2}-\\d{2})';
-  const relativeDate =
-    '(?:today|tomorrow|tonight)(?:\\s+(?:morning|afternoon|evening|night))?';
-  const namedDeadline = `(?:${relativeDate}|${weekday}|${monthDate}|${numericDate}|the end of (?:the )?day|end of (?:the )?day|the weekend|this (?:morning|afternoon|evening|week|weekend)|next week)`;
+  const namedDeadline = `(?:${relativeDate.source}|${weekday}|${monthDate}|${numericDate}|the end of (?:the )?day|end of (?:the )?day|the weekend|this (?:morning|afternoon|evening|week|weekend)|next week)`;
   const patterns: Array<{ pattern: RegExp; prefixed: boolean }> = [
     {
       pattern: new RegExp(
@@ -140,13 +235,15 @@ function assertedPlanKind(params: {
   return params.requestedKind;
 }
 
+type ParsedPlanFact = Omit<GroundedMessagesPlanFact, 'dueAt' | 'overdue'>;
+
 function buildFact(params: {
   message: NewMessage;
   kind: GroundedMessagesPlanKind;
   actor: string;
   sourceSpeaker: string;
   rawAction: string;
-}): GroundedMessagesPlanFact | null {
+}): ParsedPlanFact | null {
   const actor = normalizePlanText(params.actor);
   const { action, deadline } = splitExplicitDeadline(params.rawAction);
   if (!actor || !action || action.length < 2) return null;
@@ -170,7 +267,7 @@ function parseMessagePlanFact(params: {
   message: NewMessage;
   speaker: string;
   secondPerson: string | null;
-}): GroundedMessagesPlanFact | null {
+}): ParsedPlanFact | null {
   const evidence = normalizePlanText(params.message.content);
   if (!evidence) return null;
   const text = stripReplacementLead(evidence);
@@ -317,6 +414,8 @@ function parseMessagePlanFact(params: {
  */
 export function extractGroundedMessagesPlanFacts(params: {
   messages: NewMessage[];
+  now?: Date;
+  timeZone?: string;
   getSpeakerLabel: (message: NewMessage) => string;
   getSecondPersonLabel?: (message: NewMessage) => string | null;
 }): GroundedMessagesPlanFact[] {
@@ -328,7 +427,7 @@ export function extractGroundedMessagesPlanFacts(params: {
       );
       return chronological || left.index - right.index;
     });
-  const active: GroundedMessagesPlanFact[] = [];
+  const active: ParsedPlanFact[] = [];
   for (const { message } of ordered) {
     const speaker = params.getSpeakerLabel(message);
     const fact = parseMessagePlanFact({
@@ -365,7 +464,15 @@ export function extractGroundedMessagesPlanFacts(params: {
     }
     active.push(fact);
   }
-  return active;
+  if (!active.length) return [];
+  const timeZone = params.timeZone ?? TIMEZONE;
+  const today = localDate(params.now ?? new Date(), timeZone);
+  return active.map((fact) => {
+    const dueAt = fact.deadline
+      ? resolveDeadline(fact.deadline, fact.timestamp, timeZone).dueAt
+      : null;
+    return { ...fact, dueAt, overdue: !!dueAt && !!today && dueAt < today };
+  });
 }
 
 export function formatGroundedMessagesPlanFact(
@@ -385,7 +492,18 @@ export function formatGroundedMessagesPlanFact(
     fact.timestamp,
     options.timeZone || TIMEZONE,
   );
-  return `${state} — ${fact.actor}: ${action}. Deadline: ${fact.deadline || 'not stated'}.${statedAt ? ` Stated: ${statedAt}.` : ''}`;
+  const deadline = fact.dueAt
+    ? new Intl.DateTimeFormat('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'UTC',
+      }).format(new Date(fact.dueAt)) + (fact.overdue ? ' (overdue)' : '')
+    : 'not stated';
+  return `${state}: ${fact.actor}: ${action}. Deadline: ${deadline}.${statedAt ? ` Stated: ${statedAt}.` : ''}`.replace(
+    /[–—]/g,
+    '-',
+  );
 }
 
 export function formatGroundedMessagesPlanTimestamp(
