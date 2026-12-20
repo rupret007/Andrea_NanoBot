@@ -81,22 +81,22 @@ describe('action preflight object clarity', () => {
     expect(result.verdict).toBe('clarify');
   });
 
-  it.each(['send it to Mom', 'send it'])(
-    'requires approval for %s',
-    (summary) => {
-      expect(preflight(summary, { actionType: 'message_send' }).verdict).toBe(
-        'request_approval',
-      );
-    },
-  );
+  it('requires approval for a specific message_send without approval', () => {
+    expect(
+      preflight('send it to Mom', { actionType: 'message_send' }).verdict,
+    ).toBe('request_approval');
+  });
 
-  it('still clarifies an ambiguous send after approval', () => {
-    const result = preflight('send it', {
+  it('clarifies an ambiguous message_send before requesting approval', () => {
+    expect(preflight('send it', { actionType: 'message_send' }).verdict).toBe(
+      'clarify',
+    );
+    const afterApproval = preflight('send it', {
       actionType: 'message_send',
       hasExplicitUserApproval: true,
       approvedCapability: 'messages.send.telegram',
     });
-    expect(result.verdict).toBe('clarify');
+    expect(afterApproval.verdict).toBe('clarify');
   });
 
   it('respects an explicit clarity override in either direction', () => {

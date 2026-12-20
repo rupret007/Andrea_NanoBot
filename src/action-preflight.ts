@@ -445,11 +445,6 @@ export function runActionPreflight(
   // Verdict: strictest signal wins.
   let verdict: ActionPreflightVerdict = 'proceed';
   const blockers: string[] = [];
-  const needsApproval =
-    approvalStatus === 'fail' || critic?.decision === 'stage_approval';
-  // An unresolved send still needs approval. Recheck clarity once approved.
-  const clarifyObject =
-    !objectClear && !(input.actionType === 'message_send' && needsApproval);
   if (!autonomy.allowed || critic?.decision === 'block') {
     verdict = 'block';
     blockers.push(
@@ -460,7 +455,7 @@ export function runActionPreflight(
   } else if (!channelAllowed) {
     verdict = 'offer_fallback';
     blockers.push('Channel cannot perform this action; handoff suggested.');
-  } else if (clarifyObject || missingInfo.length) {
+  } else if (!objectClear || missingInfo.length) {
     verdict = 'clarify';
     if (!objectClear) blockers.push('Unresolved referent.');
     if (missingInfo.length)
@@ -475,7 +470,10 @@ export function runActionPreflight(
   } else if (toolStatus === 'fail') {
     verdict = 'defer';
     blockers.push(toolDetail);
-  } else if (needsApproval) {
+  } else if (
+    approvalStatus === 'fail' ||
+    critic?.decision === 'stage_approval'
+  ) {
     verdict = 'request_approval';
     blockers.push(approvalDetail);
   } else if (critic?.decision === 'clarify') {
