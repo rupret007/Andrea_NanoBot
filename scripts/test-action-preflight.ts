@@ -25,6 +25,26 @@ const ambiguous = runActionPreflight({
   ],
 });
 assert.equal(ambiguous.verdict, 'clarify');
+assert.equal(
+  ambiguous.checks.find((check) => check.checkId === 'object_clarity')?.status,
+  'fail',
+);
+assert.equal(
+  runActionPreflight({
+    actionSummary: 'add it at 3pm',
+    actionType: 'calendar_write',
+    channel: 'telegram',
+  }).verdict,
+  'request_approval',
+);
+assert.equal(
+  runActionPreflight({
+    actionSummary: 'remind me that the gig starts soon',
+    actionType: 'reminder',
+    channel: 'telegram',
+  }).verdict,
+  'proceed',
+);
 
 // External send without approval must request approval.
 const send = runActionPreflight({
@@ -34,6 +54,14 @@ const send = runActionPreflight({
 });
 assert.equal(send.verdict, 'request_approval');
 assert.ok(send.record.fallbackSuggestion);
+assert.equal(
+  runActionPreflight({
+    actionSummary: 'send it to Mom',
+    actionType: 'message_send',
+    channel: 'telegram',
+  }).verdict,
+  'request_approval',
+);
 
 // Approved and bound action on a healthy tool proceeds.
 upsertToolReliabilityRollup({
