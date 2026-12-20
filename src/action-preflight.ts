@@ -40,8 +40,37 @@ const PRIVACY_JSON = JSON.stringify({
 });
 
 const UNRESOLVED_REFERENT_RE = /\b(that|this|it|them|those|there)\b/i;
-const SPECIFIC_OBJECT_RE =
-  /\b(at \d|on (mon|tue|wed|thu|fri|sat|sun)|tomorrow|tonight|today|named?|titled|with [A-Z][a-z]+|to [A-Z][a-z]+|"[^"]+")\b/;
+
+// Keep the date forms in sync with splitExplicitDeadline in messages-commitment-summary.
+const SPECIFIC_OBJECT_RE = new RegExp(
+  [
+    /\bat \d{1,2}(?::\d{2})?\s*(?:am|pm)?\b/,
+    /\bon (?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\b/,
+    /\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/,
+    /\b(?:today|tomorrow|tonight)\b/,
+    /\b(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?\b/,
+    /\b(?:\d{1,2}[/-]\d{1,2}(?:[/-]\d{2,4})?|\d{4}-\d{2}-\d{2})\b/,
+    /\b(?:named?|titled)\b/,
+    /"[^"]+"|“[^”]+”/,
+  ]
+    .map((pattern) => pattern.source)
+    .join('|'),
+  'i',
+);
+// Keep names case-sensitive so "to my calendar" cannot resolve "that".
+const NAMED_PERSON_RE = /\b(?:with|to) [A-Z][a-z]+\b/;
+
+function referentIsResolved(summary: string): boolean {
+  // Strip only the resolved phrases so an unrelated "it" still needs context.
+  const remaining = summary
+    .replace(/^it(?:['’]s| is) (?:time|raining|late)\b/i, '')
+    .replace(/\b(?:remind|tell|say|note|know)(?: me| them)? that(?= \w)/gi, '')
+    .replace(
+      /\b(?:that|this|those) (?:meetings?|events?|appointments?|reminders?|tasks?|messages?|calls?|notes?)\b/gi,
+      '',
+    );
+  return !UNRESOLVED_REFERENT_RE.test(remaining);
+}
 
 const TOOL_SUBJECT_BY_ACTION_TYPE: Partial<Record<ActionIntentType, string>> = {
   calendar_write: 'integration:google_calendar',
@@ -154,7 +183,9 @@ export function runActionPreflight(
   // 1. Object clarity
   const objectClear =
     input.objectClear ??
-    (!UNRESOLVED_REFERENT_RE.test(summary) || SPECIFIC_OBJECT_RE.test(summary));
+    (referentIsResolved(summary) ||
+      SPECIFIC_OBJECT_RE.test(summary) ||
+      NAMED_PERSON_RE.test(summary));
   checks.push({
     checkId: 'object_clarity',
     status: objectClear ? 'pass' : 'fail',
@@ -414,6 +445,11 @@ export function runActionPreflight(
   // Verdict: strictest signal wins.
   let verdict: ActionPreflightVerdict = 'proceed';
   const blockers: string[] = [];
+  const needsApproval =
+    approvalStatus === 'fail' || critic?.decision === 'stage_approval';
+  // An unresolved send still needs approval. Recheck clarity once approved.
+  const clarifyObject =
+    !objectClear && !(input.actionType === 'message_send' && needsApproval);
   if (!autonomy.allowed || critic?.decision === 'block') {
     verdict = 'block';
     blockers.push(
@@ -424,7 +460,7 @@ export function runActionPreflight(
   } else if (!channelAllowed) {
     verdict = 'offer_fallback';
     blockers.push('Channel cannot perform this action; handoff suggested.');
-  } else if (!objectClear || missingInfo.length) {
+  } else if (clarifyObject || missingInfo.length) {
     verdict = 'clarify';
     if (!objectClear) blockers.push('Unresolved referent.');
     if (missingInfo.length)
@@ -439,10 +475,7 @@ export function runActionPreflight(
   } else if (toolStatus === 'fail') {
     verdict = 'defer';
     blockers.push(toolDetail);
-  } else if (
-    approvalStatus === 'fail' ||
-    critic?.decision === 'stage_approval'
-  ) {
+  } else if (needsApproval) {
     verdict = 'request_approval';
     blockers.push(approvalDetail);
   } else if (critic?.decision === 'clarify') {
