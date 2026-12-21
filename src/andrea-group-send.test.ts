@@ -1,3 +1,4 @@
+import { setMessagingOutboundPaused } from './messaging-outbound-pause.js';
 import { createHmac, randomBytes } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { _closeDatabase, _initTestDatabase, setRegisteredGroup } from './db.js';
@@ -141,6 +142,122 @@ describe('group chat resolution', () => {
 });
 
 describe('approved group send', () => {
+  it.each(['yes', 'go ahead', 'looks good'])(
+    'never accepts %s as a group command',
+    async (text) => {
+      const fake = transport();
+      expect(
+        await runOwnerGroupSend({
+          chatJid: 'tg:' + owner,
+          text,
+          config,
+          store: createGroupSendStore(),
+          transport: fake.transport,
+          now: 5000,
+        }),
+      ).toEqual({ handled: false });
+      expect(fake.sendOnce).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(['paused', 'resumed', 'during lookup'])(
+    'revokes a card when %s even with a backdated stop',
+    async (phase) => {
+      const store = createGroupSendStore();
+      const fake = transport();
+      const common = { owner, config, store, transport: fake.transport };
+      const draft = {
+        ...common,
+        title: 'North Room',
+        body: 'Hello',
+        asMe: false,
+      };
+      const card = await prepareGroupSend({ ...draft, now: 5000 });
+      if (card.kind !== 'prepared') throw new Error(card.kind);
+      const change = (paused: boolean) =>
+        setMessagingOutboundPaused({
+          paused,
+          changedByChatJid: 'tg:' + owner,
+          reason: 'test',
+          now: new Date(paused ? 3000 : 4000),
+        });
+      if (phase === 'during lookup') {
+        fake.listGroups.mockImplementationOnce(async () => {
+          change(true);
+          change(false);
+          return groups;
+        });
+      } else {
+        change(true);
+        if (phase === 'resumed') change(false);
+      }
+      const deliver = (approvalId: string) =>
+        deliverGroupSend({ ...common, approvalId, text: card.text, now: 7000 });
+      expect((await deliver(card.approvalId)).kind).toBe('unavailable');
+      expect(fake.sendOnce).not.toHaveBeenCalled();
+      if (phase === 'paused') change(false);
+      expect((await deliver(card.approvalId)).kind).not.toBe('verified');
+      expect(fake.sendOnce).not.toHaveBeenCalled();
+      const fresh = await prepareGroupSend({ ...draft, now: 6000 });
+      if (fresh.kind !== 'prepared') throw new Error(fresh.kind);
+      expect((await deliver(fresh.approvalId)).kind).toBe('verified');
+      expect(fake.sendOnce).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it('formats the draft once before approval and keeps literal content', () => {
+    const body = 'Hello—ready – see https://example.org/a-b and `job-id`';
+    const draft = composeGroupText(body, false);
+    expect(draft).toBe(
+      'Hello, ready, see https://example.org/a-b and `job-id`' + signature,
+    );
+    expect(draft).not.toMatch(/[—–]/);
+    expect(composeGroupText(draft!, false)).toBe(draft);
+    expect(composeGroupText("Andrea: I'm Andrea—hello", false)).toBe(
+      "I'm Andrea, hello",
+    );
+    expect(composeGroupText(body, true)).toBe(body);
+  });
+
+  it('does not commit a card that expires while resolving the group', async () => {
+    const fake = transport();
+    const common = {
+      owner,
+      config,
+      store: createGroupSendStore(),
+      transport: fake.transport,
+    };
+    const card = await prepareGroupSend({
+      ...common,
+      title: 'North Room',
+      body: 'Hello',
+      asMe: false,
+      now: 5000,
+    });
+    if (card.kind !== 'prepared') throw new Error(card.kind);
+    const beforeSend = vi.fn();
+    vi.useFakeTimers();
+    try {
+      fake.listGroups.mockImplementationOnce(async () => {
+        vi.advanceTimersByTime(1000);
+        return groups;
+      });
+      expect(
+        await deliverGroupSend({
+          ...common,
+          approvalId: card.approvalId,
+          text: card.text,
+          now: card.expiresAt - 1000,
+          beforeSend,
+        }),
+      ).toEqual({ kind: 'expired' });
+      expect(beforeSend).not.toHaveBeenCalled();
+      expect(fake.sendOnce).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('does not send without an approval', async () => {
     const fake = transport();
     const store = createGroupSendStore();

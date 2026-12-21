@@ -114,6 +114,7 @@ import { GroupQueue } from './group-queue.js';
 import { logicalTurnSerializer } from './keyed-turn-serializer.js';
 import { acquireRuntimeProcessLock } from './runtime-process-lock.js';
 import {
+  validateMessagingOutboundAuthorizationFence,
   applyMessagingOutboundPauseCommand,
   captureMessagingOutboundAuthorizationFence,
   parseMessagingOutboundPauseCommand,
@@ -6247,12 +6248,23 @@ async function processClaimedGroupMessages(
     ) {
       return false;
     }
+    if (
+      !validateMessagingOutboundAuthorizationFence(
+        queuedMessagingAuthorizationFence,
+      ).ok
+    ) {
+      await channel.sendMessage(
+        chatJid,
+        'Andrea: Group messaging is paused or this request is stale. I did not send anything.',
+      );
+      return true;
+    }
     const result = await runOwnerGroupSend({
       chatJid,
       text: lastContent,
       config: resolveBlueBubblesConfig(),
       store: getGroupSendStore(),
-      now: now.getTime(),
+      now: Date.now(),
       beforeSend: () => onPrimaryDeliveryCommitted?.('group_send_committed'),
     });
     if (!result.handled) return false;
@@ -6279,6 +6291,8 @@ async function processClaimedGroupMessages(
               )
             : interpretedTurn.assistantPrompt;
         operation = interpretMessageActionFollowup(interpretedCommandText);
+        // An interpreted paraphrase cannot supply the owner's send command.
+        if (operation?.kind === 'send') return false;
         if (operation) {
           messageActionCommandText = interpretedCommandText;
         }

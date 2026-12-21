@@ -6,7 +6,7 @@ Andrea sends a group iMessage, SMS, or RCS text only after you approve that exac
 
 Ordinary one-to-one replies still use the AppleScript send path. This group path is the exception: after approval it asks the local BlueBubbles server to send with its Private API helper, then reads the chat log. It does not fall back to AppleScript, and it does not send a second time when the log does not show the text.
 
-The default signature is a final line, `– Andrea, Jeff's personal assistant`. Say `as me` when you prepare the text to leave that line off.
+Andrea adds `Andrea, Jeff's personal assistant` on the last line unless the draft already introduces Andrea. Say `as me` to keep your own wording without a signature. Pausing Messages invalidates all pending approvals, even after you resume. Prepare a new draft to get a fresh approval.
 
 ## From your phone
 
