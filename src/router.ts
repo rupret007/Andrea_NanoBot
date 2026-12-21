@@ -1,3 +1,4 @@
+import { formatOutboundProse } from './outbound-prose.js';
 import { Channel, NewMessage } from './types.js';
 import { requireCompleteChannelDelivery } from './channel-delivery.js';
 import { formatLocalTime } from './timezone.js';
@@ -32,7 +33,7 @@ export function stripInternalTags(text: string): string {
 export function formatOutbound(rawText: string): string {
   const text = stripInternalTags(rawText);
   if (!text) return '';
-  return text;
+  return formatOutboundProse(text);
 }
 
 export function routeOutbound(

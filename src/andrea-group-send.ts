@@ -1,8 +1,14 @@
 import { randomBytes, randomUUID } from 'node:crypto';
+import { formatOutboundProse } from './outbound-prose.js';
+import {
+  captureMessagingOutboundAuthorizationFence,
+  validateMessagingOutboundAuthorizationFence,
+  type MessagingOutboundAuthorizationFence,
+} from './messaging-outbound-pause.js';
 import type { BlueBubblesConfig } from './types.js';
 import { isRegisteredTelegramFrontDoorJid } from './trusted-owner-review-surface.js';
 
-export const ANDREA_TEXT_SIGNATURE = "– Andrea, Jeff's personal assistant";
+export const ANDREA_TEXT_SIGNATURE = "Andrea, Jeff's personal assistant";
 export const GROUP_SEND_TTL_MS = 15 * 60 * 1000;
 const MAX_TEXT_BYTES = 3000;
 const MAX_PENDING_PER_OWNER = 20;
@@ -39,6 +45,7 @@ export interface StoredGroupApproval {
   chatGuid: string;
   text: string;
   tempGuid: string;
+  fence: MessagingOutboundAuthorizationFence;
   issuedAt: number;
   expiresAt: number;
   consumed: boolean;
@@ -160,9 +167,17 @@ export function composeGroupText(body: string, asMe: boolean): string | null {
   if (asMe) {
     return text.includes(ANDREA_TEXT_SIGNATURE) ? null : text;
   }
-  const signed = text.endsWith('\n' + ANDREA_TEXT_SIGNATURE)
-    ? text
-    : `${text}\n${ANDREA_TEXT_SIGNATURE}`;
+  const unsigned = text.replace(
+    /(?:\n(?:[–—] )?Andrea, Jeff's personal assistant)+$/,
+    '',
+  );
+  const prose = formatOutboundProse(unsigned);
+  const signed =
+    /^(?:Andrea:|(?:Hi[,!]?\s+)?(?:I'm|I’m|This is) Andrea\b|Andrea here\b)/i.test(
+      prose,
+    )
+      ? prose
+      : `${prose}\n${ANDREA_TEXT_SIGNATURE}`;
   return Buffer.byteLength(signed) <= MAX_TEXT_BYTES ? signed : null;
 }
 
@@ -295,6 +310,16 @@ export async function prepareGroupSend(input: {
   ) {
     return { kind: 'busy' };
   }
+  if (
+    !Number.isSafeInteger(input.now) ||
+    !Number.isFinite(new Date(input.now).getTime())
+  )
+    return { kind: 'unavailable' };
+  const fence = captureMessagingOutboundAuthorizationFence(
+    new Date(input.now).toISOString(),
+  );
+  if (!validateMessagingOutboundAuthorizationFence(fence).ok)
+    return { kind: 'unavailable' };
   const text = composeGroupText(input.body, input.asMe);
   if (!text) return { kind: 'unavailable' };
   let chats: NamedGroupChat[];
@@ -309,6 +334,8 @@ export async function prepareGroupSend(input: {
   if (!allowlisted(input.config, selected.chat.guid)) {
     return { kind: 'not_allowlisted' };
   }
+  if (!validateMessagingOutboundAuthorizationFence(fence).ok)
+    return { kind: 'unavailable' };
   const row: StoredGroupApproval = {
     id: `txt-${randomBytes(16).toString('hex')}`,
     owner: input.owner,
@@ -316,6 +343,7 @@ export async function prepareGroupSend(input: {
     chatGuid: selected.chat.guid,
     text,
     tempGuid: randomUUID(),
+    fence,
     issuedAt: input.now,
     expiresAt: input.now + GROUP_SEND_TTL_MS,
     consumed: false,
@@ -342,11 +370,19 @@ export async function deliverGroupSend(input: {
   beforeSend?: () => void;
   report?: (failure: GroupSendFailure) => Promise<void>;
 }): Promise<GroupSendOutcome> {
+  const startedAt = Date.now();
   if (!APPROVAL_ID.test(input.approvalId)) return { kind: 'unknown' };
   const row = input.store.read(input.approvalId);
   if (!row || row.owner !== input.owner) return { kind: 'unknown' };
   if (row.consumed) return { kind: 'used' };
-  if (input.now >= row.expiresAt) return { kind: 'expired' };
+  if (
+    !Number.isSafeInteger(input.now) ||
+    input.now < row.issuedAt ||
+    input.now >= row.expiresAt
+  )
+    return { kind: 'expired' };
+  if (!validateMessagingOutboundAuthorizationFence(row.fence).ok)
+    return { kind: 'unavailable' };
   if (input.text !== row.text) return { kind: 'edited' };
   if (groupSendUnavailable(input.config)) return { kind: 'unavailable' };
 
@@ -366,7 +402,17 @@ export async function deliverGroupSend(input: {
   }
   if (!input.store.take(row.id)) return { kind: 'used' };
 
+  // Group resolution awaited I/O. Recheck expiry and the generation before
+  // reporting a commitment, even if the owner has already resumed.
+  const elapsed = Date.now() - startedAt;
+  if (elapsed < 0 || input.now + elapsed >= row.expiresAt)
+    return { kind: 'expired' };
+  if (!validateMessagingOutboundAuthorizationFence(row.fence).ok)
+    return { kind: 'unavailable' };
   input.beforeSend?.();
+  // The callback can synchronously change pause state.
+  if (!validateMessagingOutboundAuthorizationFence(row.fence).ok)
+    return { kind: 'unavailable' };
   let sent:
     | { accepted: true; guid: string }
     | { accepted: false; status: number | null; uncertain: boolean };

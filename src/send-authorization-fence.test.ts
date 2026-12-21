@@ -753,6 +753,10 @@ describe('send authorization fence', () => {
 
   it('rejects every leftover textual send alias outside the exact fence', () => {
     for (const utterance of [
+      'yes',
+      'go ahead',
+      'looks good',
+      'Looks good!',
       'send that',
       'send that reply',
       'send this reply',

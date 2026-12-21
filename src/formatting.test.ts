@@ -309,3 +309,13 @@ describe('trigger gating (requiresTrigger interaction)', () => {
     expect(shouldProcess(false, false, undefined, msgs)).toBe(true);
   });
 });
+
+it('cleans owner prose once while preserving URLs, code and identifiers', () => {
+  const literal =
+    'https://example.org/a–b task-42 `a—b`\n```ts\nconst id = "a—b";\n```';
+  const formatted = formatOutbound(
+    'Andrea: Andrea: Ready—now – see ' + literal,
+  );
+  expect(formatted).toBe('Andrea: Ready, now, see ' + literal);
+  expect(formatOutbound(formatted)).toBe(formatted);
+});
