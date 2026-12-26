@@ -987,6 +987,8 @@ Use the docs based on what you are trying to do:
   for release-quality validation
 - [docs/README.md](docs/README.md)
   for the full local docs hub
+- [docs/MULTI_LLM_ORCHESTRATION.md](docs/MULTI_LLM_ORCHESTRATION.md)
+  for the multi-model build system that develops Andrea: parallel builder lanes, cross-model review, fail-first bug-fix proof, merge gates and the zero-token lane watchdog, with a sanitized reference harness in [orchestration/](orchestration/README.md)
 
 ## Repo Structure
 

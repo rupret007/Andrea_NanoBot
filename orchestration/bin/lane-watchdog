@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+"""lane-watchdog [--dry-run]: zero-token health check of the autonomous lanes.
+
+Uses no model. Never kills a process, never merges, never edits the work list.
+Layout (under $ORCH_HOME, default "."):
+  setup/lanes.json          {"lanes": {"builder-a": {"log": "lanes/builder-a/lane.log", "off": ["builder-a.off"]}},
+                             "projects": {"app-a": {"items": "jobs/app-a/items.json", "lanes": ["builder-a"]}}}
+  setup/*.off               off switches; setup/STOP stops everything
+  state/leases/PROJECT/ITEM.json   {"lane", "state", "until", "why", "at"}
+  state/review-lane/lane.log, state/review-lane/*.blocked
+Detects:
+  repeat-loop      the same item logged "no commit" or "repeat SAW" 2+ times in the last 6 hours
+  stale-lease      a held building lease ("working on it", "building", "repairing") older than 30 minutes
+                   whose lane has no running process. Only these are freed (moved to state/leases-freed/).
+                   Leases that say "waiting for review" or "built by" are kept: they hold finished work.
+  service-down     a lane that should be running is not, and no off switch is set
+  stuck-doing      an item "doing" with no live lease, unchanged for 60+ minutes, with no lane running for its project
+  stuck-check      the same review/ship log line repeated 5+ times in 60 minutes
+  pr-blocked       a pull request the review gate blocked (reported for the coordinator)
+  quota-reset      optional: $WATCHDOG_QUOTA_LEFT at or below $WATCHDOG_RESET_ALERT_PERCENT (default 8)
+"Running" comes from $WATCHDOG_RUNNING (comma-separated lane names) or from
+`systemctl --user is-active LANE`.
+Writes setup/health-alerts.json and setup/HEALTH.md and appends setup/lane-watchdog.log.
+--dry-run: report only, free nothing.
+"""
+import datetime as dt, glob, json, os, re, shutil, subprocess as sp, sys
+from pathlib import Path
+
+HOME = Path(os.environ.get("ORCH_HOME", ".")).resolve()
+S, ST = HOME / "setup", HOME / "state"
+LEASES = ST / "leases"
+DRY = "--dry-run" in sys.argv[1:]
+NOW = dt.datetime.fromisoformat(os.environ["WATCHDOG_NOW"]) if os.environ.get("WATCHDOG_NOW") else dt.datetime.now()
+
+
+def rd(p):
+    try:
+        return Path(p).read_text(errors="replace")
+    except OSError:
+        return ""
+
+
+try:
+    CFG = json.loads((S / "lanes.json").read_text())
+except (OSError, ValueError):
+    CFG = {"lanes": {}, "projects": {}}
+LANES = CFG.get("lanes", {})
+PROJECTS = CFG.get("projects", {})
+
+if "WATCHDOG_RUNNING" in os.environ:
+    RUNNING = {x.strip() for x in os.environ["WATCHDOG_RUNNING"].split(",") if x.strip()}
+    def active(u): return u in RUNNING
+else:
+    def active(u):
+        return sp.run(["systemctl", "--user", "is-active", u], capture_output=True, text=True).stdout.strip() in ("active", "activating")
+
+BUILDING = re.compile(r"(?i)^(working on it|building|repairing|going on after a usage cut|.*\bbuilding\b)")
+alerts, actions = [], []
+
+
+def alert(kind, where, msg, level="warn"):
+    alerts.append(dict(kind=kind, where=where, message=msg, level=level))
+
+
+def logtime(line):
+    try:
+        return dt.datetime.strptime(line[:19], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+
+
+def logpath(p):
+    p = Path(p)
+    return p if p.is_absolute() else HOME / p
+
+
+# 1. repeated no-commit / repeat SAW loops
+logs = [(u, logpath(c.get("log", ""))) for u, c in LANES.items()] + [("review-lane", ST / "review-lane/lane.log")]
+for u, log in logs:
+    seen = {}
+    for line in rd(log).splitlines()[-3000:]:
+        t = logtime(line)
+        if not t or NOW - t > dt.timedelta(hours=6):
+            continue
+        m = re.search(r"(?:review-lane: )?([\w./#-]+?)(?::| )\s*(?:no commits?(?: from \S+)?|repeat SAW)", line)
+        if m:
+            seen.setdefault(m.group(1), []).append(t)
+    for k, ts in seen.items():
+        if len(ts) >= 2:
+            alert("repeat-loop", u, f"{k}: {len(ts)} 'no commit'/'repeat SAW' lines in 6 hours, last {max(ts):%H:%M}")
+
+# 2. stale building leases
+live = set()
+for p in sorted(glob.glob(str(LEASES / "*" / "*.json"))):
+    job, item = Path(p).parent.name, Path(p).stem
+    try:
+        r = json.loads(Path(p).read_text())
+    except (OSError, ValueError):
+        alert("stale-lease", f"{job}/{item}", "lease file unreadable; left alone")
+        continue
+    try:
+        until = dt.datetime.fromisoformat(r["until"])
+    except (KeyError, ValueError):
+        continue
+    if until <= NOW:
+        continue
+    live.add((job, item))
+    why = str(r.get("why", ""))
+    if r.get("state") != "held" or not BUILDING.search(why) or re.search(r"(?i)waiting for review|built by", why):
+        continue
+    try:
+        age = (NOW - dt.datetime.fromisoformat(r.get("at", ""))).total_seconds() / 60
+    except ValueError:
+        continue
+    if age < 30:
+        continue
+    lane = r.get("lane", "")
+    if lane not in LANES:
+        alert("stale-lease", f"{job}/{item}", f"lease lane {lane} is not a known lane; left alone")
+        continue
+    if active(lane):
+        continue
+    msg = f"{lane} held {item} for {age:.0f} min (\"{why[:60]}\") and that lane is not running"
+    if DRY:
+        alert("stale-lease", f"{job}/{item}", msg + "; would free")
+        continue
+    dst = ST / "leases-freed"
+    dst.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.move(p, dst / f"{job}-{item}-{NOW:%m%d-%H%M%S}.json")
+        actions.append(f"freed dead lease {job}/{item}: {msg}")
+        alert("stale-lease", f"{job}/{item}", msg + "; freed (moved to state/leases-freed/)", "fixed")
+    except OSError as e:
+        alert("stale-lease", f"{job}/{item}", msg + f"; could not free: {e}")
+
+# 3. lanes that should be running
+stopped = (S / "STOP").exists()
+for u, c in LANES.items():
+    offs = list(c.get("off", [])) + ["all-lanes.off"]
+    if stopped or any((S / o).exists() for o in offs):
+        continue
+    if c.get("enabled", True) and not active(u):
+        alert("service-down", u, f"{u} is not running and no off switch is set", "error")
+
+# 4. stuck doing items
+for job, c in PROJECTS.items():
+    f = logpath(c.get("items", ""))
+    try:
+        items = json.loads(f.read_text())["items"]
+    except (OSError, ValueError, KeyError):
+        continue
+    mt = dt.datetime.fromtimestamp(f.stat().st_mtime)
+    if NOW - mt < dt.timedelta(minutes=60):
+        continue
+    for i in items:
+        if i.get("status") != "doing" or (job, i["id"]) in live:
+            continue
+        if any(active(u) for u in c.get("lanes", [])):
+            continue
+        alert("stuck-doing", f"{job}/{i['id']}", f"doing, no lease, items unchanged for {(NOW - mt).total_seconds()/60:.0f} min")
+
+# 5. repeated identical check lines
+for name, log in (("review-lane", ST / "review-lane/lane.log"), ("ship", ST / "ship.log")):
+    cnt = {}
+    for line in rd(log).splitlines()[-2000:]:
+        t = logtime(line)
+        if not t or NOW - t > dt.timedelta(minutes=60):
+            continue
+        key = re.sub(r"\b[0-9a-f]{8,}\b", "", line[20:]).strip()
+        if re.search(r"(?i)exit 3|verdict FIX|refused|failed|could not|waits", key):
+            cnt[key] = cnt.get(key, 0) + 1
+    for k, n in cnt.items():
+        if n >= 5:
+            alert("stuck-check", name, f"{n} times in 60 min: {k[:140]}")
+
+# 6. blocked pull requests
+for b in sorted(glob.glob(str(ST / "review-lane" / "*.blocked"))):
+    age = (NOW - dt.datetime.fromtimestamp(os.path.getmtime(b))).total_seconds() / 3600
+    if age < 24:
+        alert("pr-blocked", Path(b).stem, f"blocked by the review lane {age:.1f} h ago", "info")
+
+# 7. optional one-time quota reset reminder
+ql = os.environ.get("WATCHDOG_QUOTA_LEFT")
+if ql:
+    try:
+        qlv = float(ql)
+    except ValueError:
+        qlv = None
+    thr = float(os.environ.get("WATCHDOG_RESET_ALERT_PERCENT", "8"))
+    if qlv is not None and qlv <= thr:
+        alert("quota-reset", "quota", f"weekly remaining {qlv}% (<= {thr}%): a one-time reset, if you have one, is due", "error")
+
+status = "ok" if not [a for a in alerts if a["level"] in ("warn", "error")] else "attention"
+out = dict(at=NOW.isoformat(timespec="seconds"), status=status, alerts=alerts, actions=actions, dry_run=DRY,
+           lanes={u: ("active" if active(u) else "inactive") for u in LANES})
+if not DRY:
+    S.mkdir(parents=True, exist_ok=True)
+    (S / "health-alerts.json").write_text(json.dumps(out, indent=1) + "\n")
+    md = [f"# Lane health ({NOW:%a %b %d %H:%M})", "", f"Status: **{status}**", "",
+          "Lanes: " + ", ".join(f"{u} {s}" for u, s in out["lanes"].items()), ""]
+    md += [f"- [{a['level']}] {a['kind']} {a['where']}: {a['message']}" for a in alerts] or ["- no alerts"]
+    if actions:
+        md += ["", "Actions:"] + ["- " + a for a in actions]
+    (S / "HEALTH.md").write_text("\n".join(md) + "\n")
+    with (S / "lane-watchdog.log").open("a") as lg:
+        lg.write(f"{NOW:%F %T} {status}: {len(alerts)} alerts, {len(actions)} actions" + "".join("; " + a for a in actions) + "\n")
+print(json.dumps(out, indent=1))

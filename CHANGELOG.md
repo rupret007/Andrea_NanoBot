@@ -5,6 +5,13 @@ upstream NanoClaw names that were current when those changes shipped.
 
 ## [Unreleased]
 
+- Documented the multi-LLM orchestration system that builds and maintains Andrea in
+  `docs/MULTI_LLM_ORCHESTRATION.md`, and added a sanitized reference harness in
+  `orchestration/` (lane runner, cross-model review gate, pinned merge gate, structured
+  retry feedback, fail-first bug-fix check, sensitive guard, quota pacing, zero-token lane
+  watchdog and an offline sandbox test suite). Documentation and tooling only; the assistant
+  runtime is unchanged.
+
 - Short named-reply delays now tolerate a casual approximation hedge:
   `remind me in about an hour`, `in around 30 minutes`, `in roughly 2 hours`,
   `in ~30 minutes`, and a trailing `... or so` all resolve to the same one

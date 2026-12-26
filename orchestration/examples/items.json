@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": "footer-typo",
+      "kind": "fix",
+      "status": "todo",
+      "who": "a visitor on a phone",
+      "result": "The footer shows the corrected spelling.",
+      "proof": "A focused test or screenshot of the footer at phone size."
+    },
+    {
+      "id": "empty-state",
+      "kind": "feature",
+      "status": "todo",
+      "who": "a new user",
+      "result": "An empty list shows a short hint instead of a blank page.",
+      "proof": "A unit test for the empty state."
+    },
+    {
+      "id": "login-redirect",
+      "kind": "fix",
+      "status": "todo",
+      "who": "a returning user",
+      "result": "Fix the sign-in flow redirect after login.",
+      "proof": "A test of the redirect.",
+      "note": "Sensitive: kept for the strong model."
+    }
+  ]
+}

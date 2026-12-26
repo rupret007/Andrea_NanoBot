@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""quota-pace: keep a provider's weekly quota from running out before the work that needs it.
+
+  quota-pace left           print the weekly remaining percent; exit 2 if unreadable
+  quota-pace allow [POOL]   exit 0 if remaining >= reserve; 1 below the reserve; 2 unreadable (caller waits)
+  quota-pace log LANE ITEM before|after [NOTE]   append remaining percent to the pacing log
+
+Remaining percent comes from, in order:
+  $QUOTA_PACE_LEFT                 a number, for tests and offline runs ("bad" means unreadable)
+  $QUOTA_PACE_FILE                 a file holding the number
+  otherwise unreadable             (plug in your provider's usage endpoint yourself; never commit keys)
+
+Reserve: $QUOTA_RESERVE_PERCENT (default 5). Usage kept back for the assistant or for work that
+must not stall. An unreadable reading is never treated as "plenty left".
+"""
+import os, sys, datetime as dt
+from pathlib import Path
+
+STATE = Path(os.environ.get("ORCH_STATE", ".orch-state"))
+LOG = Path(os.environ.get("QUOTA_PACE_LOG", STATE / "quota-pace.log"))
+
+
+def reserve():
+    try:
+        return float(os.environ.get("QUOTA_RESERVE_PERCENT", "5"))
+    except ValueError:
+        return 5.0
+
+
+def left():
+    v = os.environ.get("QUOTA_PACE_LEFT")
+    if v is None and os.environ.get("QUOTA_PACE_FILE"):
+        try:
+            v = Path(os.environ["QUOTA_PACE_FILE"]).read_text().strip()
+        except OSError:
+            v = None
+    if v is None or v == "bad":
+        return None
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def main():
+    a = sys.argv[1:]
+    v = left()
+    if a[:1] == ["left"]:
+        if v is None:
+            print("unreadable")
+            return 2
+        print(v)
+        return 0
+    if a[:1] == ["allow"]:
+        f = reserve()
+        if v is None:
+            print("quota-pace: reading unreadable; wait and retry later", file=sys.stderr)
+            return 2
+        if v < f:
+            print(f"quota-pace: {v}% left is below the reserve {f}%", file=sys.stderr)
+            return 1
+        print(f"quota-pace: {v}% left, reserve {f}%", file=sys.stderr)
+        return 0
+    if a[:1] == ["log"] and len(a) >= 4:
+        LOG.parent.mkdir(parents=True, exist_ok=True)
+        with LOG.open("a") as fh:
+            fh.write(f"{dt.datetime.now():%F %T} {a[1]} {a[2]} {a[3]} left={'unreadable' if v is None else v} reserve={reserve()} {' '.join(a[4:])}\n")
+        return 0
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -264,3 +264,11 @@ actual commands and acceptance gates.
 - If you are trying to keep Andrea safe and running: read the admin guide first.
 - If you are trying to enable Cursor features: read the Cloud or desktop bridge guide before changing `.env`.
 - If you are changing core internals: read the runtime docs before touching code.
+
+## How Andrea Is Built
+
+[MULTI_LLM_ORCHESTRATION.md](MULTI_LLM_ORCHESTRATION.md) describes the multi-model build
+system used to develop and maintain Andrea: parallel builder lanes, review by a different
+model, structured retry feedback, fail-first proof for bug fixes, deterministic merge gates,
+quota pacing and a zero-token lane watchdog. The sanitized reference harness is in
+[orchestration/](../orchestration/README.md). It is separate from the assistant runtime.

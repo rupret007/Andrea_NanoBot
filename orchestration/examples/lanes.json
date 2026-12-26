@@ -1,0 +1,9 @@
+{
+  "lanes": {
+    "builder-a": { "log": "lanes/builder-a/lane.log", "off": ["builder-a.off"] },
+    "builder-b": { "log": "lanes/builder-b/lane.log", "off": ["builder-b.off"] }
+  },
+  "projects": {
+    "app-a": { "items": "jobs/app-a/items.json", "lanes": ["builder-a", "builder-b"] }
+  }
+}

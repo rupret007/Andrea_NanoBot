@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""sensitive-guard: is an item, or a change, sensitive? Sensitive work is kept for the
+strong planner/reviewer model and always needs that model's review.
+
+  sensitive-guard item          reads one item (JSON object) on stdin. exit 0 = ordinary, exit 1 = sensitive.
+  sensitive-guard paths [REPO]  reads changed file paths on stdin. exit 0 = ordinary, exit 1 = sensitive.
+Prints the reason. Unreadable input, or no changed paths at all, is sensitive (fail closed).
+
+Item rules, in order:
+  1. "sensitive": true on the item is always sensitive.
+  2. The item names a protected runtime listed in $SENSITIVE_PROTECTED_NAMES (comma-separated;
+     default "live-assistant-runtime"), unless the mention is a prohibition such as "never touch ...".
+  3. Only high-precision multi-word phrases, or words sensitive by themselves (stripe, credentials,
+     money, pricing, payments), in id/who/result/proof/note. Ordinary single words such as deploy,
+     separate, private, secret, token, billing, permission or migrate do not make an item sensitive
+     by themselves. A phrase right after no/not/never/without is a prohibition and does not count.
+  4. Sensitive paths named in the item text (migrations, .github/workflows, secrets/...).
+
+Path rules: auth, secrets, credentials, billing, stripe, payments, payouts, systemd, deploy, rollout,
+install, gateway, .github/workflows, security, migrations, oauth, session, permission, tenant,
+webhook, middleware, admin, crypto, invite. Test, docs and e2e files and .md/.png are not sensitive
+by path, except workflows, migrations, secrets and systemd, which always are.
+"""
+import json, re, sys
+
+PHRASES = re.compile(r"""(?ix)
+  \b(?:sign|log)[- ]?in\s+(?:flow|page|form|screen|with|using|link|code|session|redirect|callback|provider)
+ | \b(?:google|github|email|magic[- ]link|password)\s+(?:sign|log)[- ]?in
+ | \b(?:sign|log)[- ]?in\s+(?:is\s+)?(?:broken|fails|failing)
+ | \bpasswords?\s+(?:reset|hash|change) | \breset\s+(?:the\s+)?password
+ | \b(?:api|access|auth|session|refresh|bot|secret)[- _]?tokens?\b | \btokens?\s+(?:refresh|rotation|expiry)
+ | \b(?:api|secret|private|signing|encryption)[- _]?keys?\b | \bcredentials?\b | \bsecrets?\s+(?:file|store|manager|rotation)
+ | \bprivate\s+(?:data|rows|messages|keys?)\s+(?:of|from|for)\s+(?:other|another|real)
+ | \bpermissions?\s+(?:check|model|change|grant|escalat\w*|system) | \b(?:change|grant|revoke|escalate)\s+permissions?
+ | \boauth\b | \bjwt\b | \bstripe\b | \bbilling\s+(?:code|flow|logic|webhook|portal|integration|provider|system|account)
+ | \bpayments?\s+(?:flow|processing|provider|intent|method) | \bcheckout\s+session | \bcredit\s+card | \brefunds?\b
+ | \b(?:prisma|database|schema|db)\s+migrations?\b | \bmigrations?\s+(?:file|sql|script)
+ | \bdeploy(?:s|ed|ing|ment)?\s+(?:to|the|it|this|on)\s+(?:live|production|prod|the\s+gateway|worker-host|secondary-host)
+ | \b(?:live|production)\s+deploy(?:ment)?\b | \bdeploy\s+(?:script|workflow|pipeline|key)
+ | \b(?:another|other)\s+(?:customer|tenant|workspace)(?:'|’)s\b
+ | \b(?:see|sees|seeing|view|views|read|reads|access|accesses|show|shows|leak|leaks|expose|exposes|mix|mixes|mixing)\s+(?:another|other)\s+(?:customer|tenant)s?\b
+ | \bwrong\s+(?:customer|tenant)\b | \btenant\s+isolation\b | \bcross[- ](?:tenant|customer)\b
+ | \bisolat\w*\s+(?:customers?|tenants?|data)\b
+ | \bmoney\b | \bpric(?:e|es|ing)\b | \bpayments?\b | \bpayouts?\b
+""")
+NEG = re.compile(r"(?i)\b(?:no|not|never|without|don't|do not|nothing|nobody)\b[\w\s,'-]{0,25}$")
+TEXT_PATHS = re.compile(r"(?i)(?:prisma/migrations|\.github/workflows|(?:^|[\s'\"(/])secrets?/|openclaw\.json)")
+def protected_pattern():
+    import os
+    names = [n.strip() for n in os.environ.get("SENSITIVE_PROTECTED_NAMES", "live-assistant-runtime").split(",") if n.strip()]
+    return re.compile(r"(?i)\b(?:" + "|".join(re.escape(n) for n in names) + r")\b") if names else None
+PROTECTED = protected_pattern()
+PROTECTED_NEG = re.compile(r"(?i)(?:never|not|do not|don't)\s+(?:touch|change|edit|modify)[^.\n]{0,40}$")
+
+PATHS = re.compile(r"""(?ix)(^|/)(auth|secrets?|credentials?|tokens?|billing|pricing|payouts?|stripe|payments?|member-payouts|memberships|admin|middleware|systemd|deploy|rollout|install|installs|services?|gateway|security|oauth|sessions?|permissions?|tenant|webhooks?|crypto|invites?|outreach|social-inbox)(/|\.|-|_|$)
+ | (^|/)\.github/workflows/ | prisma/migrations | \.service$ | openclaw\.json | (^|/)gateway""")
+REPO_PATHS = {}  # optional per-repo extra sensitive path patterns: {'app-a': r'...'}
+CAMEL = re.compile(r'(^|/)(auth|oauth|jwt|login|signin|session|secret|credential|token|billing|stripe|payment|permission)[A-Z][^/]*\.(ts|tsx|js|mjs|cjs|py)$|(^|/)(login|signin|sign-in|oauth|jwt|auth)(\.[^/]*)?(/|$)')
+EXEMPT = re.compile(r'(^|/)(tests?|docs|e2e)/|\.md$|\.png$')
+TOKENFILE = re.compile(r'(?i)(^|/)[^/]*(token|secret|credential|password|pricing|payout)[^/]*\.(ts|tsx|js|mjs|cjs|py|json|ya?ml|sh)$')
+HARD_PATHS = re.compile(r'(^|/)\.github/workflows/|prisma/migrations|(^|/)secrets?/|\.service$|(^|/)systemd/')
+
+def item_sensitive(i):
+    if i.get('sensitive') in (True, 'true', 'yes', 1): return 'explicit sensitive flag'
+    text = ' '.join(str(i.get(k, '')) for k in ('id', 'who', 'result', 'proof', 'note'))
+    text = re.sub(r'(?:on |at )?first sign[- ]?in', ' ', text, flags=re.I)
+    if PROTECTED:
+        for m in PROTECTED.finditer(text):
+            if not PROTECTED_NEG.search(text[:m.start()]): return 'names a protected runtime: ' + m.group(0)
+    m = TEXT_PATHS.search(text)
+    if m and not NEG.search(text[:m.start()]): return 'names a sensitive path: ' + m.group(0).strip()
+    for m in PHRASES.finditer(text):
+        if NEG.search(text[:m.start()]): continue
+        return 'sensitive phrase: ' + m.group(0).strip()
+    return ''
+
+def paths_sensitive(paths, repo=''):
+    if not paths: return 'no changed paths (fail closed)'
+    extra = REPO_PATHS.get(repo)
+    for p in paths:
+        if HARD_PATHS.search(p): return 'sensitive path: ' + p
+        if TOKENFILE.search(p) and not re.search(r'(^|/)(tests?|docs|e2e)/', p): return 'sensitive path: ' + p
+        if CAMEL.search(p) and not re.search(r'(^|/)(tests?|docs|e2e)/', p): return 'sensitive path: ' + p
+        if EXEMPT.search(p): continue
+        if PATHS.search(p) or (extra and re.search(extra, p, re.I)): return 'sensitive path: ' + p
+    return ''
+
+def main():
+    a = sys.argv[1:]
+    if a[:1] == ['item']:
+        try: i = json.load(sys.stdin)
+        except ValueError: print('unreadable item (fail closed)'); return 1
+        why = item_sensitive(i)
+    elif a[:1] == ['paths']:
+        why = paths_sensitive([l.strip() for l in sys.stdin if l.strip()], a[1] if len(a) > 1 else '')
+    else:
+        print(__doc__); return 2
+    print(why or 'ordinary'); return 1 if why else 0
+
+if __name__ == '__main__':
+    sys.exit(main())
